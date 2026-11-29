@@ -205,7 +205,7 @@ Models are tried in order until one answers:
 3. `gemini-4-hydrogen`
 4. `gemini-flash-latest`, the alias Google keeps on a current model
 
-Override the list with `"gemini_models": ["model-a", "model-b"]`. System logs sent for analysis leave your NAS and are processed by Google.
+Override the list with `"gemini_models": ["model-a", "model-b"]`. Logs sent for analysis leave your NAS and are processed by Google. Credentials are masked first, but masking is best effort: turn **Logs to AI** off in `/settings` (`"gemini_send_logs": false`) to keep every log at home.
 
 ---
 

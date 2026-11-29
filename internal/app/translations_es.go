@@ -565,4 +565,8 @@ var translationsES = map[string]string{
 	"ev_stress_high":               "%s alto (%.0f%%) durante %s",
 	"ev_stress_normal":             "%s normalizado tras %s",
 	"ev_power":                     "Evento de energía: acción=%s forzado=%s origen=%s cmd=\"%s\" motivo=%s",
+	"ai_logs_off":                  "🔒 El envío de registros a la IA está deshabilitado. Actívelo en /settings.",
+	"ai_logs_allowed":              "🤖 Registros a la IA: ✅",
+	"ai_logs_denied":               "🤖 Registros a la IA: ❌",
+	"configset_nothing":            "⚠️ No se modificó nada",
 }

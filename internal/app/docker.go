@@ -450,7 +450,8 @@ func splitMemToken(raw string) (value, unit string) {
 			return fields[i-1], f
 		}
 	}
-	return fields[0], unitOf(fields[0])
+	unit = unitOf(fields[0])
+	return strings.TrimSuffix(fields[0], unit), unit
 }
 
 // unitOf returns the Docker memory unit a value ends with, or "".
@@ -821,7 +822,7 @@ func showContainerLogs(ctx *AppContext, bot BotAPI, chatID int64, msgID int, ref
 		),
 	}
 	// Add AI analysis button if Gemini is configured
-	if ctx.Cfg().GeminiAPIKey != "" {
+	if ctx.Cfg().GeminiAPIKey != "" && ctx.Cfg().LogsToAIAllowed() {
 		rows = append([][]tgbotapi.InlineKeyboardButton{
 			tgbotapi.NewInlineKeyboardRow(
 				tgbotapi.NewInlineKeyboardButtonData("🤖 "+ctx.Tr("docker_ai_analyze"), containerCallbackData("ailog", ref)),
@@ -837,6 +838,14 @@ func showContainerLogs(ctx *AppContext, bot BotAPI, chatID int64, msgID int, ref
 func showContainerAIAnalysis(ctx *AppContext, bot BotAPI, chatID int64, msgID int, ref dockerContainerRef) {
 	if ctx.Cfg().GeminiAPIKey == "" {
 		editMessage(bot, chatID, msgID, "❌ "+ctx.Tr("health_no_gemini"), nil)
+		return
+	}
+
+	if !ctx.Cfg().LogsToAIAllowed() {
+		kb := tgbotapi.NewInlineKeyboardMarkup(tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("back"), containerCallbackData("logs", ref)),
+		))
+		editMessage(bot, chatID, msgID, ctx.Tr("ai_logs_off"), &kb)
 		return
 	}
 
@@ -925,7 +934,7 @@ func showContainerAIAnalysis(ctx *AppContext, bot BotAPI, chatID int64, msgID in
 }
 
 // getContainerInfoText gets container info text
-func getContainerInfoText(c ContainerInfo) string {
+func getContainerInfoText(ctx *AppContext, c ContainerInfo) string {
 	var b strings.Builder
 	icon := "⏸"
 	if c.Running {
@@ -933,7 +942,11 @@ func getContainerInfoText(c ContainerInfo) string {
 	}
 	fmt.Fprintf(&b, "%s *%s*\n", icon, c.Name)
 	fmt.Fprintf(&b, "`%s`\n", c.Image)
-	fmt.Fprintf(&b, "%s\n", c.Status)
+	status := ctx.Tr("status_stopped")
+	if c.Running {
+		status = containerUptime(ctx, c.Status)
+	}
+	fmt.Fprintf(&b, ctx.Tr("docker_status"), status)
 
 	if c.Running {
 		stats := getContainerStats(c.Name)
@@ -955,7 +968,7 @@ func handleContainerCommand(ctx *AppContext, bot BotAPI, chatID int64, args stri
 	containers := getCachedContainerList(ctx)
 	for i := range containers {
 		if strings.EqualFold(containers[i].Name, args) {
-			msg := tgbotapi.NewMessage(chatID, getContainerInfoText(containers[i]))
+			msg := tgbotapi.NewMessage(chatID, getContainerInfoText(ctx, containers[i]))
 			msg.ParseMode = "Markdown"
 			safeSend(bot, msg)
 			return

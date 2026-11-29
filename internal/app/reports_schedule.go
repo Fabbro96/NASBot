@@ -436,9 +436,6 @@ func sleepReportWake(runCtx context.Context, ctx *AppContext, d time.Duration) b
 		case <-poll.C:
 			return true
 		case <-sig:
-			// Re-read: the sender replaced the channel before closing it.
-			sig = reportsChangeSignaler(ctx)
-			poll.Reset(reportSettingsPollInterval)
 			return true
 		}
 	}

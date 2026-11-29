@@ -20,7 +20,7 @@ type ConfigJSONCmd struct{}
 func (c *ConfigJSONCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Message, args string) {
 	jsonText, err := getConfigJSONSafe()
 	if err != nil {
-		sendMarkdown(bot, msg.Chat.ID, fmt.Sprintf(ctx.Tr("configset_error"), err))
+		sendMarkdown(bot, msg.Chat.ID, fmt.Sprintf(ctx.Tr("configset_error"), escapeMarkdown(sanitizeErr(err).Error())))
 		return
 	}
 	sendMarkdown(bot, msg.Chat.ID, fmt.Sprintf("%s\n```json\n%s\n```", ctx.Tr("configjson_title"), jsonText))
@@ -36,23 +36,26 @@ func (c *ConfigSetCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Messag
 	}
 	var patch map[string]interface{}
 	if err := json.Unmarshal([]byte(args), &patch); err != nil {
-		sendMarkdown(bot, msg.Chat.ID, fmt.Sprintf(ctx.Tr("configset_error"), err))
+		sendMarkdown(bot, msg.Chat.ID, fmt.Sprintf(ctx.Tr("configset_error"), escapeMarkdown(sanitizeErr(err).Error())))
 		return
 	}
 	result, err := applyConfigPatch(patch)
 	if err != nil {
-		sendMarkdown(bot, msg.Chat.ID, fmt.Sprintf(ctx.Tr("configset_error"), err))
+		sendMarkdown(bot, msg.Chat.ID, fmt.Sprintf(ctx.Tr("configset_error"), escapeMarkdown(sanitizeErr(err).Error())))
 		return
 	}
 	// A refused key must never be reported as applied: the message says what
 	// happened to every key the user sent, including the ones dropped because
 	// they are not configuration fields or are locked.
 	response := ctx.Tr("configset_success")
+	if !result.Applied {
+		response = ctx.Tr("configset_nothing")
+	}
 	if len(result.Ignored) > 0 {
-		response += fmt.Sprintf("\n"+ctx.Tr("configset_ignored"), strings.Join(result.Ignored, ", "))
+		response += fmt.Sprintf("\n"+ctx.Tr("configset_ignored"), escapeMarkdown(strings.Join(result.Ignored, ", ")))
 	}
 	if len(result.Corrected) > 0 {
-		response += fmt.Sprintf("\n"+ctx.Tr("configset_corrected"), strings.Join(result.Corrected, ", "))
+		response += fmt.Sprintf("\n"+ctx.Tr("configset_corrected"), escapeMarkdown(strings.Join(result.Corrected, ", ")))
 	}
 	sendMarkdown(bot, msg.Chat.ID, response)
 }

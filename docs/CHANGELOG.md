@@ -11,6 +11,28 @@ section per tag, in reverse chronological order. The date is the tag's creation 
 > release <tag>` only requires a section for the tag being released, so those releases are
 > unaffected — but new tags must follow this format.
 
+## v1.9.5 - 2026-11-29
+
+### Added
+- **Logs to AI** switch in `/settings` (`gemini_send_logs`, on by default). Off,
+  no system or container log is sent to Gemini.
+
+### Security
+- Log masking covers secrets near the 16 KB line cap, YAML lists at the
+  indentation of their key, trailing whitespace of any kind, text after a
+  bearer token, and multi-line values behind journald, syslog, dmesg and
+  Compose prefixes. A fuzz test guards it.
+
+### Fixed
+- `/dstats` showed memory as `1.2GiBG`.
+- `/configset` claimed success when every key was refused, and lost its
+  formatting on names with an underscore.
+- `/container` showed Docker's English status in every language.
+
+### Tested
+- The container image runs end to end against fake Telegram and Gemini servers
+  that enforce the real limits: every command and button, in all six languages.
+
 ## v1.9.4 - 2026-11-29
 
 ### Security

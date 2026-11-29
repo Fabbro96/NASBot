@@ -565,4 +565,8 @@ var translationsZH = map[string]string{
 	"ev_stress_high":               "%s 偏高 (%.0f%%) 已持续 %s",
 	"ev_stress_normal":             "%s 恢复正常，历时 %s",
 	"ev_power":                     "电源事件：操作=%s 强制=%s 来源=%s 命令=\"%s\" 原因=%s",
+	"ai_logs_off":                  "🔒 已禁止向 AI 发送日志。可在 /settings 中启用。",
+	"ai_logs_allowed":              "🤖 向 AI 发送日志：✅",
+	"ai_logs_denied":               "🤖 向 AI 发送日志：❌",
+	"configset_nothing":            "⚠️ 未做任何更改",
 }

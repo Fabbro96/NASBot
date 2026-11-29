@@ -4,6 +4,9 @@ type Config struct {
 	BotToken      string `json:"bot_token"`
 	AllowedUserID int64  `json:"allowed_user_id"`
 	GeminiAPIKey  string `json:"gemini_api_key"`
+	// GeminiSendLogs allows system and container logs in the prompts sent to
+	// Google. A pointer, so a config without the key keeps the default (allowed).
+	GeminiSendLogs *bool `json:"gemini_send_logs,omitempty"`
 	// GeminiModels overrides the built-in model fallback chain. Empty = built-in.
 	GeminiModels       []string              `json:"gemini_models,omitempty"`
 	Paths              PathsConfig           `json:"paths"`
@@ -219,4 +222,9 @@ type AdBlockConfig struct {
 	Type    string `json:"type"` // "pihole" or "adguard"
 	URL     string `json:"url"`
 	Token   string `json:"token"`
+}
+
+// LogsToAIAllowed reports whether logs may be sent to Gemini.
+func (c *Config) LogsToAIAllowed() bool {
+	return c != nil && (c.GeminiSendLogs == nil || *c.GeminiSendLogs)
 }

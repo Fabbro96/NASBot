@@ -565,4 +565,8 @@ var translationsDE = map[string]string{
 	"ev_stress_high":               "%s hoch (%.0f%%) seit %s",
 	"ev_stress_normal":             "%s normalisiert nach %s",
 	"ev_power":                     "Energieereignis: Aktion=%s erzwungen=%s Quelle=%s cmd=\"%s\" Grund=%s",
+	"ai_logs_off":                  "🔒 Das Senden von Protokollen an die KI ist deaktiviert. Aktivieren Sie es in /settings.",
+	"ai_logs_allowed":              "🤖 Protokolle an KI: ✅",
+	"ai_logs_denied":               "🤖 Protokolle an KI: ❌",
+	"configset_nothing":            "⚠️ Es wurde nichts geändert",
 }
