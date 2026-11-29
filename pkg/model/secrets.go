@@ -41,60 +41,113 @@ func SanitizeSecrets(text string) string {
 // secretKeyName matches the names that announce a credential.
 const secretKeyName = `(?:authorization|cookie|pass(?:word|wd|phrase|code)?|pwd|secret|token|credentials?|[_-]key|(?:api|access|private|secret|auth|account|master|encryption|signing)[_ -]?key|x-[a-z0-9-]*key)`
 
-// secretLogRules find credentials in log text. Group 1, when there is one, is
-// the context that stays readable; the rest of the match is the secret.
-//
-// After a sensitive key everything up to the end of the line is a secret.
-// Finding where the value ends means agreeing with the quoting and escaping of
-// whatever wrote the line, and every disagreement is a leak; the rest of that
-// line is a cheap price, the text is only a diagnostic aid.
-var secretLogRules = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(` + secretKeyName + `\\*["']?[ \t]*[:=][ \t]*)[^\n]+`),
-	// The same with the value on the next line. Separate rules: in a single one
-	// an empty value would consume the key of the following line.
-	regexp.MustCompile(`(?i)(` + secretKeyName + `\\*["']?[ \t]*[:=][ \t]*(?:[|>][+-]?)?[ \t\r]*\n\s*)[^\n]+`),
-	regexp.MustCompile(`(?i)(\b(?:bearer|basic)[ \t\r]*\n\s*)[a-z0-9._~+/=-]{8,}`),
-	regexp.MustCompile(`(?i)(\b(?:bearer|basic)[ \t]+)[a-z0-9._~+/=-]{8,}`),
-	regexp.MustCompile(`(?i)(/bot)\d+:[^/\s"]+`),
-	regexp.MustCompile(`(?i)([?&](?:auth|token|api_key|apikey|password)=)[^&\s"]+`),
-	regexp.MustCompile(`(?i)\b\d{6,12}:[a-z0-9_-]{30,}`),
-	regexp.MustCompile(`(?i)\bAIza[a-z0-9_-]{30,}`),
-	// scheme://user:password@host. Greedy: a password may contain "@" or "/".
-	regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/"'<>]*@`),
-	regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s:/@"'<>]*:[^\s"'<>]*@`),
-}
+var (
+	// secretKey is a sensitive key with its separator.
+	secretKey = regexp.MustCompile(`(?i)` + secretKeyName + `s?\\*["']?[ \t]*[:=]`)
+	// secretKeyAtEnd is a line whose value follows on the next lines: nothing, a
+	// block scalar header or an opening bracket after the key, or a bare scheme.
+	secretKeyAtEnd = regexp.MustCompile(`(?i)(?:` + secretKeyName + `s?\\*["']?[ \t]*[:=][ \t]*(?:[|>][0-9+-]*|[\[{("']|\\)?|\b(?:bearer|basic))[ \t]*(?:#.*)?$`)
+
+	// secretValues are recognisable on their own. Group 1, when there is one, is
+	// the context that stays readable.
+	secretValues = []*regexp.Regexp{
+		regexp.MustCompile(`(?i)(\b(?:bearer|basic)[ \t]+)[a-z0-9._~+/=-]{8,}`),
+		regexp.MustCompile(`(?i)(/bot)\d+:[^/\s"]+`),
+		regexp.MustCompile(`(?i)([?&](?:auth|token|api_key|apikey|password)=)[^&\s"]+`),
+		regexp.MustCompile(`(?i)\b\d{6,12}:[a-z0-9_-]{30,}`),
+		regexp.MustCompile(`(?i)\bAIza[a-z0-9_-]{30,}`),
+		// scheme://user:password@host. Greedy: a password may contain "@" or "/".
+		regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/"'<>]*@`),
+		regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s:/@"'<>]*:[^\s"'<>]*@`),
+		regexp.MustCompile(`()-----BEGIN .*`),
+	}
+)
+
+const (
+	redactedMark = "[redacted]"
+	// maxLogLine bounds the work on one line; the rest of it is dropped unseen.
+	maxLogLine = 16 << 10
+)
 
 // SanitizeLog masks credentials in log text that is about to leave the NAS. It
 // must run on the whole text, before any truncation: a cut can drop the prefix
 // that identifies the secret and leave the secret itself behind.
 //
-// Every rule looks at the original text and the union of what they found is
-// masked, so no rule can consume the context another one needs.
+// It scans line by line, in time linear in the text. After a sensitive key
+// everything up to the end of the line is masked, because finding where a value
+// ends means agreeing with the quoting of whatever wrote the line. A value that
+// starts on the next line is masked together with the lines indented under it,
+// and a PEM block up to its end. The rules all look at the original line and the
+// union of what they find is masked, so none can hide the context of another.
 //
 // It is best effort: a secret printed with nothing around it that says so cannot
 // be told from ordinary text.
 func SanitizeLog(text string) string {
+	lines := strings.Split(text, "\n")
+	inPEM := false
+	pending := false  // the next non-blank line is a value
+	blockIndent := -1 // lines indented deeper than this belong to a value
+
+	for i, raw := range lines {
+		line := strings.TrimSuffix(raw, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+
+		// Looked up before the cap: the end of the line decides about the next one.
+		opensValue := secretKeyAtEnd.MatchString(line[max(0, len(line)-512):])
+		begin, end := strings.LastIndex(line, "-----BEGIN "), strings.LastIndex(line, "-----END ")
+		wasPEM := inPEM
+		inPEM = begin > end || (wasPEM && end < 0)
+		cut := ""
+		if len(line) > maxLogLine {
+			line, cut = line[:maxLogLine], redactedMark
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+
+		whole := wasPEM || pending || (blockIndent >= 0 && indent > blockIndent)
+		if !whole {
+			blockIndent = -1
+		}
+		pending = false
+		// Only a header opens a block, so a value line must not raise the bar.
+		if opensValue {
+			pending = true
+			if blockIndent < 0 || indent < blockIndent {
+				blockIndent = indent
+			}
+		}
+
+		if whole {
+			lines[i] = line[:min(indent, len(line))] + redactedMark
+			continue
+		}
+		lines[i] = maskLine(line) + cut
+	}
+	return strings.Join(lines, "\n")
+}
+
+// maskLine masks the credentials of a single line.
+func maskLine(line string) string {
 	var secrets [][2]int
-	for _, rule := range secretLogRules {
-		for off := 0; off < len(text); {
-			m := rule.FindStringSubmatchIndex(text[off:])
-			if m == nil {
-				break
+	if m := secretKey.FindStringIndex(line); m != nil {
+		// The first key is enough: everything after it goes.
+		if strings.TrimSpace(line[m[1]:]) != "" {
+			secrets = append(secrets, [2]int{m[1], len(line)})
+		}
+	}
+	for _, rule := range secretValues {
+		for _, m := range rule.FindAllStringSubmatchIndex(line, -1) {
+			start := m[0]
+			if len(m) > 2 && m[3] >= 0 {
+				start = m[3]
 			}
-			start, end := off+m[0], off+m[1]
-			next := end
-			if len(m) > 2 && m[3] > m[0] {
-				// Resume right after the context, not after the secret: what
-				// looks like a value may be the key of the next one.
-				start = off + m[3]
-				next = start
-			}
-			secrets = append(secrets, [2]int{start, end})
-			off = next
+			secrets = append(secrets, [2]int{start, m[1]})
 		}
 	}
 	if len(secrets) == 0 {
-		return text
+		return line
 	}
 	sort.Slice(secrets, func(i, j int) bool { return secrets[i][0] < secrets[j][0] })
 
@@ -105,11 +158,11 @@ func SanitizeLog(text string) string {
 		for i++; i < len(secrets) && secrets[i][0] <= end; i++ {
 			end = max(end, secrets[i][1])
 		}
-		b.WriteString(text[pos:start])
-		b.WriteString("[redacted]")
+		b.WriteString(line[pos:start])
+		b.WriteString(redactedMark)
 		pos = end
 	}
-	b.WriteString(text[pos:])
+	b.WriteString(line[pos:])
 	return b.String()
 }
 
