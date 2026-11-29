@@ -24,7 +24,7 @@
 # ============================================================================
 services:
   nasbot:
-    image: ghcr.io/fabbro96/nasbot:1.9
+    image: ghcr.io/fabbro96/nasbot:1.10
     container_name: nasbot
     restart: unless-stopped
     network_mode: "host"
