@@ -37,25 +37,26 @@ func SanitizeSecrets(text string) string {
 	})
 }
 
-// The log rules run in order, each on the output of the previous one. They mask
-// whole values and prefer to hide too much: the text is only a diagnostic aid.
+// secretLogRules run in order, each on the output of the previous one.
+//
+// After a sensitive key everything up to the end of the line is masked. Finding
+// where the value ends means agreeing with the quoting and escaping of whatever
+// wrote the line, and every disagreement is a leak; the rest of that line is a
+// cheap price, the text is only a diagnostic aid.
 var secretLogRules = []struct {
 	re   *regexp.Regexp
 	with string
 }{
-	// Credential headers, up to the closing quote or bracket, or the end of the
-	// line: the scheme is open-ended (Bearer, Digest, ApiKey, AWS4-HMAC-SHA256).
-	{regexp.MustCompile(`(?i)((?:authorization|cookie|x-[a-z0-9-]*(?:key|token|secret))\\*["']?\s*[:=]\s*)(?:\\*"(?:\\[^"\n]|[^"\\\n])*\\*"|'[^'\n]*'|\[[^\]\n]*\]|[^\n]+)`), "${1}[redacted]"},
-	// scheme://user:password@host. Greedy: a password may contain "@" itself.
-	{regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/"'<>]*@`), "${1}[redacted]@"},
-	// The same with a "/" inside the password.
-	{regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s:/@"'<>]*:[^\s"'<>]*@`), "${1}[redacted]@"},
-	// key=value, key: value and "key": "value", also inside escaped JSON.
-	{regexp.MustCompile(`(?i)((?:pass(?:word|wd|phrase|code)?|pwd|secret|token|credentials?|(?:api|access|private|secret|auth)[_-]?key)\\*["']?\s*[:=]\s*)(?:\\+"[^\n]*?\\+"|"(?:\\[^\n]|[^"\\\n])*"|\\+'[^\n]*?\\+'|'(?:\\[^\n]|[^'\\\n])*'|\[[^\]\n]*\]|[^\s]+)`), "${1}[redacted]"},
-	// Values recognisable on their own.
+	// Values recognisable on their own, first: the rules below may consume the
+	// context that marks them.
 	{regexp.MustCompile(`(?i)\b(bearer|basic)\s+[a-z0-9._~+/=-]{8,}`), "${1} [redacted]"},
 	{regexp.MustCompile(`(?i)\b\d{6,12}:[a-z0-9_-]{30,}`), "[redacted]"},
 	{regexp.MustCompile(`(?i)\bAIza[a-z0-9_-]{30,}`), "[redacted]"},
+	// scheme://user:password@host. Greedy: a password may contain "@" or "/".
+	{regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/"'<>]*@`), "${1}[redacted]@"},
+	{regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s:/@"'<>]*:[^\s"'<>]*@`), "${1}[redacted]@"},
+	// Credential headers and key=value pairs, quoted or escaped in any way.
+	{regexp.MustCompile(`(?i)((?:authorization|cookie|pass(?:word|wd|phrase|code)?|pwd|secret|token|credentials?|[_-]key|apikey)\\*["']?\s*[:=]\s*)[^\n]+`), "${1}[redacted]"},
 }
 
 // SanitizeLog masks credentials in log text that is about to leave the NAS. It
