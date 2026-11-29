@@ -70,3 +70,16 @@ func TestBackupFollowsConfigOverride(t *testing.T) {
 func model19Shell(names ...string) model.ShellCommandConfig {
 	return model.ShellCommandConfig{Enabled: true, AllowedBinaries: names}
 }
+
+// The cut must not be able to separate a secret from the prefix that marks it.
+func TestRecentLogsAreRedactedBeforeTruncation(t *testing.T) {
+	secret := strings.Repeat("Ab3", 300)
+	BindRuntime(RuntimeDeps{RunCommandOutput: func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("password=" + secret + "\n" + strings.Repeat("z", maxLogChars-100)), nil
+	}})
+	t.Cleanup(func() { BindRuntime(RuntimeDeps{}) })
+	got, err := getRecentLogs(nil)
+	if err != nil || strings.Contains(got, "Ab3") {
+		t.Fatalf("leaked (err=%v)", err)
+	}
+}

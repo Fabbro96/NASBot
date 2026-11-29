@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"nasbot/internal/format"
+	"nasbot/pkg/model"
 )
 
 func getLogsText(ctx *AppContext) string {
@@ -53,7 +54,8 @@ func getRecentLogs(_ *AppContext) (string, error) {
 		return "", errNoLogs
 	}
 
-	lines := strings.Split(string(out), "\n")
+	// Before the cuts below, see SanitizeLog.
+	lines := strings.Split(model.SanitizeLog(string(out)), "\n")
 	start := len(lines) - maxLogLines
 	if start < 0 {
 		start = 0
@@ -101,7 +103,7 @@ func getLogSearchText(ctx *AppContext, args string) string {
 	}
 
 	// Filter lines containing keyword
-	lines := strings.Split(string(out), "\n")
+	lines := strings.Split(model.SanitizeLog(string(out)), "\n")
 	var matches []string
 	keywordLower := strings.ToLower(keyword)
 

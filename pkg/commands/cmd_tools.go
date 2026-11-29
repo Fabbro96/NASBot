@@ -11,7 +11,6 @@ import (
 
 	"nasbot/internal/cmdexec"
 	"nasbot/internal/format"
-	"nasbot/pkg/model"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
@@ -80,7 +79,7 @@ func (c *AskCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Message, arg
 		return
 	}
 
-	prompt := trf(ctx.Tr, "ask_prompt", question, model.SanitizeSecrets(logs)) + "\n\n" + ctx.Tr("ai_answer_language")
+	prompt := trf(ctx.Tr, "ask_prompt", question, logs) + "\n\n" + ctx.Tr("ai_answer_language")
 
 	analysis, err := callGeminiWithFallback(ctx, prompt, func(model string) {
 		newText := fmt.Sprintf("⏳ %s\n_(%s)_", ctx.Tr("ask_analyzing"), model)
