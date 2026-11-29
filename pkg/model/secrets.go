@@ -51,7 +51,7 @@ var (
 	// secretValues are recognisable on their own. Group 1, when there is one, is
 	// the context that stays readable.
 	secretValues = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)(\b(?:bearer|basic)[ \t]+)[a-z0-9._~+/=-]{8,}`),
+		regexp.MustCompile(`(?i)(\b(?:bearer|basic)[ \t]+)[a-z0-9._~+/=-]{8,}.*`),
 		regexp.MustCompile(`(?i)(/bot)\d+:[^/\s"]+`),
 		regexp.MustCompile(`(?i)([?&](?:auth|token|api_key|apikey|password)=)[^&\s"]+`),
 		regexp.MustCompile(`(?i)\b\d{6,12}:[a-z0-9_-]{30,}`),
@@ -63,9 +63,14 @@ var (
 	}
 )
 
+// logPrefix is what journald, syslog, dmesg and Docker Compose put before a line.
+// Indentation only means something after it.
+var logPrefix = regexp.MustCompile(`^(?:(?:[A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d\S*|\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d\S*)(?: \S+ [^\s:\[]+(?:\[\d+\])?:)? ?|\[[^\]]*\] ?|[\w.-]+ +\| ?)`)
+
 const (
 	redactedMark = "[redacted]"
 	// maxLogLine bounds the work on one line; the rest of it is dropped unseen.
+	// The cut falls on a space, so a credential across it is dropped whole.
 	maxLogLine = 16 << 10
 )
 
@@ -85,42 +90,73 @@ const (
 func SanitizeLog(text string) string {
 	lines := strings.Split(text, "\n")
 	inPEM := false
-	pending := false  // the next non-blank line is a value
+	pending := false // the next non-blank line is a value
+	blockPrefixed := false
 	blockIndent := -1 // lines indented deeper than this belong to a value
 
 	for i, raw := range lines {
-		line := strings.TrimSuffix(raw, "\r")
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
+		line := strings.TrimRight(raw, " \t\r\v\f")
+		if line == "" {
 			continue
 		}
 
-		// Looked up before the cap: the end of the line decides about the next one.
-		opensValue := secretKeyAtEnd.MatchString(line[max(0, len(line)-512):])
-		begin, end := strings.LastIndex(line, "-----BEGIN "), strings.LastIndex(line, "-----END ")
-		wasPEM := inPEM
-		inPEM = begin > end || (wasPEM && end < 0)
+		// Every line updates the whole state, however it ends up being masked.
+		full := line
 		cut := ""
 		if len(line) > maxLogLine {
-			line, cut = line[:maxLogLine], redactedMark
+			cut = redactedMark
+			line = line[:max(0, strings.LastIndexAny(line[:maxLogLine], " \t"))]
 		}
-		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+		// The end of the line decides about the next one, so it is looked up in
+		// the whole line.
+		opensValue := secretKeyAtEnd.MatchString(full[max(0, len(full)-maxLogLine):])
+		begin, end := strings.LastIndex(full, "-----BEGIN "), strings.LastIndex(full, "-----END ")
+		wasPEM := inPEM
+		inPEM = begin > end || (wasPEM && end < 0)
 
-		whole := wasPEM || pending || (blockIndent >= 0 && indent > blockIndent)
+		prefix := logPrefix.FindString(line)
+		body, prefixed := line[len(prefix):], prefix != ""
+		if body == "" {
+			// Only a prefix: no value yet, so a pending one stays pending. What
+			// looks like a prefix may still be the value itself.
+			pending = pending || opensValue
+			if wasPEM || pending || blockIndent >= 0 {
+				lines[i] = redactedMark
+			} else {
+				lines[i] = maskLine(line) + cut
+			}
+			continue
+		}
+		indent := len(body) - len(strings.TrimLeft(body, " \t"))
+		// YAML allows the items of a list at the indentation of their key.
+		item := body[indent:] == "-" || strings.HasPrefix(body[indent:], "- ")
+
+		// Indentations behind a prefix and without one have nothing in common: then
+		// anything indented at all counts as the value.
+		limit := blockIndent
+		if prefixed != blockPrefixed {
+			limit = min(limit, 0)
+		}
+		inBlock := blockIndent >= 0 && (indent > limit || (indent == limit && item))
+		whole := wasPEM || pending || inBlock
 		if !whole {
 			blockIndent = -1
 		}
-		pending = false
-		// Only a header opens a block, so a value line must not raise the bar.
+		pending = opensValue
+		// Only a header opens a block, so a value line must not raise the bar. A
+		// header of the other kind inside a block leaves nothing to compare with.
 		if opensValue {
-			pending = true
-			if blockIndent < 0 || indent < blockIndent {
+			switch {
+			case blockIndent >= 0 && prefixed != blockPrefixed:
+				blockIndent = 0
+			case blockIndent < 0 || indent < blockIndent:
 				blockIndent = indent
 			}
+			blockPrefixed = prefixed
 		}
 
 		if whole {
-			lines[i] = line[:min(indent, len(line))] + redactedMark
+			lines[i] = redactedMark
 			continue
 		}
 		lines[i] = maskLine(line) + cut

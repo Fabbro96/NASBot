@@ -166,6 +166,15 @@ func getSettingsMenuText(ctx *AppContext) (string, tgbotapi.InlineKeyboardMarkup
 			tgbotapi.NewInlineKeyboardButtonData("📦 "+ctx.Tr("settings_backup"), "settings_change_backup"),
 		),
 	)
+	if cfg := ctx.Cfg(); cfg.GeminiAPIKey != "" {
+		label, data := ctx.Tr("ai_logs_allowed"), "ai_logs_off"
+		if !cfg.LogsToAIAllowed() {
+			label, data = ctx.Tr("ai_logs_denied"), "ai_logs_on"
+		}
+		kb.InlineKeyboard = append(kb.InlineKeyboard, tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData(label, data),
+		))
+	}
 	return text, kb
 }
 

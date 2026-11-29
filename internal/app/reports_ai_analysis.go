@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -17,7 +18,7 @@ func AnalyzeCriticalAlerts(ctx *AppContext, onModelChange func(string)) (string,
 		return "❌ " + ctx.Tr("health_no_gemini"), nil
 	}
 
-	sysContext := fetchSystemContextForAI()
+	sysContext := fetchSystemContextForAI(ctx.Cfg().LogsToAIAllowed())
 
 	lang := aiLanguageName(ctx)
 
@@ -49,7 +50,7 @@ A critical alert was just triggered by the system monitors. The user wants you t
 	return callGeminiWithFallback(ctx, prompt, onModelChange)
 }
 
-func fetchSystemContextForAI() string {
+func fetchSystemContextForAI(withLogs bool) string {
 	var sb strings.Builder
 
 	// Top processes
@@ -69,7 +70,11 @@ func fetchSystemContextForAI() string {
 
 	// Syslog
 	ctxExec2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
-	outSyslog, err := runCommandOutput(ctxExec2, "journalctl", "-n", "30", "--no-pager")
+	var outSyslog []byte
+	err = errors.New("logs are not shared")
+	if withLogs {
+		outSyslog, err = runCommandOutput(ctxExec2, "journalctl", "-n", "30", "--no-pager")
+	}
 	cancel2()
 	if err == nil {
 		sb.WriteString("Recent Syslog:\n")

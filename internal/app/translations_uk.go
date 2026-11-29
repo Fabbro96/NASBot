@@ -565,4 +565,8 @@ var translationsUK = map[string]string{
 	"ev_stress_high":               "%s: високе (%.0f%%) протягом %s",
 	"ev_stress_normal":             "%s: норма після %s",
 	"ev_power":                     "Подія живлення: дія=%s примусово=%s джерело=%s cmd=\"%s\" причина=%s",
+	"ai_logs_off":                  "🔒 Надсилання журналів ШІ вимкнено. Увімкніть його в /settings.",
+	"ai_logs_allowed":              "🤖 Журнали для ШІ: ✅",
+	"ai_logs_denied":               "🤖 Журнали для ШІ: ❌",
+	"configset_nothing":            "⚠️ Нічого не змінено",
 }

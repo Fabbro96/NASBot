@@ -56,7 +56,7 @@ func init() {
 		GetConfigJSONSafe: getConfigJSONSafe,
 		ApplyConfigPatch: func(patch map[string]interface{}) (pcommands.ConfigPatchResult, error) {
 			res, err := applyConfigPatch(patch)
-			return pcommands.ConfigPatchResult{Ignored: res.Ignored, Corrected: res.Corrected}, err
+			return pcommands.ConfigPatchResult{Ignored: res.Ignored, Corrected: res.Corrected, Applied: res.Applied}, err
 		},
 	})
 }

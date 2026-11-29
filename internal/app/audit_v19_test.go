@@ -334,3 +334,37 @@ func TestConfigExampleDecodes(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLogsToAISwitch(t *testing.T) {
+	off := false
+	for _, allowed := range []bool{true, false} {
+		ctx := newTestAppContext()
+		ctx.Config.GeminiAPIKey = "k"
+		if !allowed {
+			ctx.Config.GeminiSendLogs = &off
+		}
+		if ctx.Cfg().LogsToAIAllowed() != allowed {
+			t.Fatalf("allowed = %v", !allowed)
+		}
+		_, kb := getSettingsMenuText(ctx)
+		want := "ai_logs_on"
+		if allowed {
+			want = "ai_logs_off"
+		}
+		last := kb.InlineKeyboard[len(kb.InlineKeyboard)-1][0]
+		if *last.CallbackData != want {
+			t.Errorf("button %q, want %q", *last.CallbackData, want)
+		}
+	}
+	// With logs off no log may leave: the container path must not call Gemini.
+	n := 0
+	ctx := geminiCtx(200, "{}", &n)
+	ctx.Config.GeminiSendLogs = &off
+	showContainerAIAnalysis(ctx, &fakeBot{}, 1, 1, dockerContainerRef{name: "x"})
+	if n != 0 {
+		t.Fatal("logs were sent although disabled")
+	}
+	if strings.Contains(fetchSystemContextForAI(false), "Syslog") {
+		t.Fatal("syslog collected although disabled")
+	}
+}

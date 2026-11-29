@@ -21,6 +21,7 @@ func unboundError(name string) error {
 type ConfigPatchResult struct {
 	Ignored   []string
 	Corrected []string
+	Applied   bool
 }
 
 type ReleaseInfo struct {

@@ -15,6 +15,8 @@ type ConfigPatchResult struct {
 	Ignored []string
 	// Corrected lists the sanitizing clamps applied to the written file.
 	Corrected []string
+	// Applied reports whether at least one key was written.
+	Applied bool
 }
 
 // lockedConfigPaths are the keys /configset must never write. bot_token and
@@ -84,6 +86,7 @@ func applyConfigPatch(patch map[string]interface{}) (ConfigPatchResult, error) {
 	publishConfig(updated)
 
 	result.Corrected = corrected
+	result.Applied = true
 	return result, nil
 }
 

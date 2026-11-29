@@ -494,6 +494,13 @@ func handleSettingsCallback(ctx *AppContext, bot BotAPI, chatID int64, msgID int
 		return true
 	}
 
+	if data == "ai_logs_on" || data == "ai_logs_off" {
+		applySettingsPatch(ctx, bot, chatID, map[string]interface{}{"gemini_send_logs": data == "ai_logs_on"})
+		text, kb := getSettingsMenuText(ctx)
+		editMessage(bot, chatID, msgID, text, &kb)
+		return true
+	}
+
 	if data == "quiet_set_hours" {
 		ctx.Bot.SetPendingAction("set_quiet_hours")
 		safeSend(bot, newMarkdownMessage(chatID, ctx.Tr("quiet_prompt")))
