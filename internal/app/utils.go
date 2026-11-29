@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"nasbot/internal/cmdexec"
 	"nasbot/internal/format"
@@ -37,23 +39,69 @@ func sanitizeSecrets(text string) string { return pmodel.SanitizeSecrets(text) }
 // so errors.Is/errors.As keep working.
 func sanitizeErr(err error) error { return pmodel.SanitizeErr(err) }
 
-// splitTextChunks slices text into chunks of at most max runes, so a message
-// longer than Telegram's limit is split instead of rejected outright.
+// codeText makes s safe inside a code span or fence, where only a backtick ends
+// the entity.
+func codeText(s string) string { return strings.ReplaceAll(s, "`", "'") }
+
+// escapeMarkdown makes s safe outside a code span.
+var markdownEscaper = strings.NewReplacer("_", "\\_", "*", "\\*", "`", "\\`", "[", "\\[")
+
+func escapeMarkdown(s string) string { return markdownEscaper.Replace(s) }
+
+// utf16Len is the length Telegram counts: an emoji outside the BMP is two units.
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		n += utf16.RuneLen(r)
+	}
+	return n
+}
+
+// splitTextChunks slices text into chunks Telegram accepts. It cuts at a line
+// break when there is one in the second half of the chunk, and a code fence cut
+// in two is closed and reopened so both halves keep rendering as code.
 func splitTextChunks(text string, max int) []string {
-	if max <= 0 {
+	text = strings.ToValidUTF8(text, "�")
+	if max <= 0 || utf16Len(text) <= max {
 		return []string{text}
 	}
-	runes := []rune(text)
-	if len(runes) <= max {
-		return []string{text}
-	}
-	chunks := make([]string, 0, (len(runes)/max)+1)
-	for i := 0; i < len(runes); i += max {
-		end := i + max
-		if end > len(runes) {
-			end = len(runes)
+	const fence = "```"
+	var chunks []string
+	reopen := ""
+	for text != "" {
+		budget := max - len(reopen)
+		if utf16Len(text) <= budget {
+			chunks = append(chunks, reopen+text)
+			break
 		}
-		chunks = append(chunks, string(runes[i:end]))
+		// Room for the closing fence, unless the budget is too small to care.
+		if budget > 64 {
+			budget -= len(fence) + 1
+		}
+		cut, units, lastNL := 0, 0, -1
+		for i, r := range text {
+			if units += utf16.RuneLen(r); units > budget {
+				break
+			}
+			cut = i + utf8.RuneLen(r)
+			if r == '\n' {
+				lastNL = cut
+			}
+		}
+		if cut == 0 {
+			_, cut = utf8.DecodeRuneInString(text)
+		}
+		if lastNL > cut/2 {
+			cut = lastNL
+		}
+		body := reopen + text[:cut]
+		text = text[cut:]
+		reopen = ""
+		if max > 64 && strings.Count(body, fence)%2 != 0 {
+			body = strings.TrimRight(body, "\n") + "\n" + fence
+			reopen = fence + "\n"
+		}
+		chunks = append(chunks, body)
 	}
 	return chunks
 }
@@ -186,12 +234,39 @@ func parseUptime(status string) string {
 	return "running"
 }
 
+// containerUptime is the localized uptime of a running container. Docker only
+// speaks English ("Up 3 hours (healthy)"), so number and unit are translated
+// and any other wording is shown as it is.
+func containerUptime(ctx *AppContext, status string) string {
+	fields := strings.Fields(parseUptime(status))
+	if len(fields) != 2 {
+		return ctx.Tr("status_running")
+	}
+	n, err := strconv.Atoi(fields[0])
+	if err != nil {
+		return ctx.Tr("status_running")
+	}
+	seconds := map[string]int{"second": 1, "minute": 60, "hour": 3600, "day": 86400, "week": 7 * 86400, "month": 30 * 86400, "year": 365 * 86400}
+	unit, ok := seconds[strings.TrimSuffix(fields[1], "s")]
+	if !ok {
+		return ctx.Tr("status_running")
+	}
+	return format.FormatPeriodL(n*unit, ctx.Tr)
+}
+
 // getSmartDevices returns configured devices or defaults to sda/sdb
 func getSmartDevices(ctx *AppContext) []string {
 	if ctx != nil && ctx.Cfg() != nil && len(ctx.Cfg().Notifications.SMART.Devices) > 0 {
 		return ctx.Cfg().Notifications.SMART.Devices
 	}
 	return []string{"sda", "sdb"}
+}
+
+// isNotModified reports Telegram's answer to an edit that changes nothing, such
+// as Refresh pressed twice. It is a success: retrying without the parse mode
+// would replace the message with its raw markup.
+func isNotModified(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "message is not modified")
 }
 
 // sendWithParseFallback sends msg and, when the send fails on the parse mode,
@@ -204,7 +279,7 @@ func sendWithParseFallback(bot BotAPI, msg tgbotapi.Chattable) error {
 		return nil
 	}
 	_, err := bot.Send(msg)
-	if err == nil {
+	if err == nil || isNotModified(err) {
 		return nil
 	}
 

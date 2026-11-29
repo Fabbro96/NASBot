@@ -123,10 +123,10 @@ func TestCallGeminiWithFallback_RetriesUntilSuccess(t *testing.T) {
 			model = strings.TrimPrefix(path[idx+len("/models/"):], "")
 			model = strings.TrimSuffix(model, ":generateContent")
 		}
-		if model == "gemini-3.1-flash-lite" || model == "gemini-3.5-flash" {
+		if model == defaultGeminiModels[0] || model == defaultGeminiModels[1] {
 			return errorResponse(500, "fail"), nil
 		}
-		if model == "gemini-3.1-pro-preview" {
+		if model == defaultGeminiModels[2] {
 			return okGeminiResponse("fallback-ok"), nil
 		}
 		return errorResponse(500, "fail"), nil
@@ -149,7 +149,7 @@ func TestCallGeminiWithFallback_RetriesUntilSuccess(t *testing.T) {
 	if len(modelsSeen) < 3 {
 		t.Fatalf("expected at least 3 model attempts, got %d", len(modelsSeen))
 	}
-	if modelsSeen[0] != "gemini-3.1-flash-lite" || modelsSeen[1] != "gemini-3.5-flash" || modelsSeen[2] != "gemini-3.1-pro-preview" {
+	if !equalStrings(modelsSeen, defaultGeminiModels[:3]) {
 		t.Fatalf("unexpected model order: %v", modelsSeen)
 	}
 }

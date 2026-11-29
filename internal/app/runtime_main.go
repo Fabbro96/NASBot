@@ -235,6 +235,17 @@ func goSafe(name string, fn func()) {
 	}()
 }
 
+// runGuarded runs one iteration of a long-lived loop and keeps a panic from
+// ending the loop: a monitor that silently stops is worse than one lost check.
+func runGuarded(name string, fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("Panic recovered in loop iteration", "loop", name, "err", r, "stack", string(debug.Stack()))
+		}
+	}()
+	fn()
+}
+
 func goSafeResilient(name string, runCtx context.Context, restartDelay time.Duration, fn func()) {
 	go func() {
 		for {
@@ -316,13 +327,15 @@ func sendStartupNotification(ctx *AppContext, bot BotAPI) {
 	// Check if bot was updated since last run
 	var updateInfo string
 	ctx.State.Mu.Lock()
-	prevVersion := ctx.State.LastReleaseNotified
+	// LastReleaseNotified cannot tell: it already holds the new tag after an
+	// update, and a tag that was only announced when the user did not update.
+	prevVersion := ctx.State.LastRunVersion
 	if prevVersion != "" && prevVersion != Version {
 		updateInfo = fmt.Sprintf(ctx.Tr("update_completed"), prevVersion, Version)
 	}
-	ctx.State.LastReleaseNotified = Version
+	ctx.State.LastRunVersion = Version
 	ctx.State.Mu.Unlock()
-	if updateInfo != "" {
+	if prevVersion != Version {
 		goSafe("save-state-post-update", func() { saveState(ctx) })
 	}
 
@@ -339,7 +352,7 @@ func registerBotCommands(ctx *AppContext, bot BotAPI) {
 		{Command: "status", Description: ctx.Tr("cmd_status_desc")},
 		{Command: "quick", Description: ctx.Tr("cmd_quick_desc")},
 		{Command: "docker", Description: ctx.Tr("cmd_docker_desc")},
-		{Command: "dstats", Description: ctx.Tr("cmd_docker_desc")}, // fallback description
+		{Command: "dstats", Description: ctx.Tr("cmd_dstats_desc")},
 		{Command: "top", Description: ctx.Tr("cmd_top_desc")},
 		{Command: "temp", Description: ctx.Tr("cmd_temp_desc")},
 		{Command: "net", Description: ctx.Tr("cmd_net_desc")},
@@ -353,6 +366,13 @@ func registerBotCommands(ctx *AppContext, bot BotAPI) {
 		{Command: "settings", Description: ctx.Tr("cmd_settings_desc")},
 		{Command: "update", Description: ctx.Tr("cmd_update_desc")},
 		{Command: "changelog", Description: ctx.Tr("cmd_changelog_desc")},
+		{Command: "diskinfo", Description: ctx.Tr("cmd_diskinfo_desc")},
+		{Command: "processes", Description: ctx.Tr("cmd_processes_desc")},
+		{Command: "ask", Description: ctx.Tr("cmd_ask_desc")},
+		{Command: "speedtest", Description: ctx.Tr("cmd_speedtest_desc")},
+		{Command: "backup", Description: ctx.Tr("cmd_backup_desc")},
+		{Command: "adblock", Description: ctx.Tr("cmd_adblock_desc")},
+		{Command: "language", Description: ctx.Tr("cmd_language_desc")},
 		{Command: "ping", Description: ctx.Tr("cmd_ping_desc")},
 		{Command: "version", Description: ctx.Tr("cmd_version_desc")},
 		{Command: "reboot", Description: ctx.Tr("cmd_reboot_desc")},

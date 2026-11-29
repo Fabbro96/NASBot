@@ -51,6 +51,7 @@ var enFormatTemplates = map[string]string{
 	"logsearch_found_fmt":    "Found %d matches (showing last %d):\n\n",
 	"logsearch_no_matches":   "🔍 No matches for `%s` in `%s` logs",
 	"net_public_unavailable": "🌐 Public IP: unavailable (%v)",
+	"err_generic":            "❌ Error: `%s`",
 	// /cmd, exercised by cmd_shell_test.go.
 	"cmd_parse_error": "🚫 Cannot read the command line: %s",
 	"cmd_not_allowed": "🚫 `%s` is not in the allowlist.\n\nAllowed here: %s",
@@ -59,7 +60,7 @@ var enFormatTemplates = map[string]string{
 	// drift, so the same guard applies there.
 	"backup_create_err":           "❌ Error creating backup: %v",
 	"backup_send_err":             "❌ Error sending backup: %v",
-	"backup_other_target_refused": "❌ Refused: only User ID %d may change the backup destination, not %d.",
+	"backup_other_target_refused": "⚠️ The backup contains your credentials and the configured recipient is another user: `%d`.",
 }
 
 // textGeneratorFormatKeys are the keys TestTextGeneratorsRejectFormatMismatch

@@ -16,13 +16,13 @@
 # No `version:` key: it is obsolete in Compose v2 (only a warning) and
 # Compose v1 is EOL, so keeping it bought nothing but the warning on every
 # command.
-# Image tag: pinned to the minor series (1.8 = latest 1.8.x). It receives patch
+# Image tag: pinned to the minor series (1.9 = latest 1.9.x). It receives patch
 # releases on `docker compose pull` but never jumps to a new minor on its own.
 # Use :latest only if you want every release as soon as it ships.
 # ============================================================================
 services:
   nasbot:
-    image: ghcr.io/fabbro96/nasbot:1.8
+    image: ghcr.io/fabbro96/nasbot:1.9
     container_name: nasbot
     restart: unless-stopped
 
@@ -53,6 +53,9 @@ services:
       # binary and the container dies with
       # `exec ./nasbot: no such file or directory` in a restart loop.
       - ./config.json:/app/config.json
+      # State and logs. Without it language, schedules and the reboot-loop guard
+      # are lost every time the container is recreated.
+      - ./var:/app/var
 
       # Docker API for the /docker commands (list, logs, start/stop, prune).
       # Equivalent to root on the host, as documented in the Dockerfile.

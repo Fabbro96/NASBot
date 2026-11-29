@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -116,9 +118,7 @@ func applySettingsPatch(ctx *AppContext, bot BotAPI, chatID int64, patch map[str
 // resolveThresholdResource validates a resource id taken from callback data and
 // returns the canonical id plus the mount it refers to, if any.
 //
-// For disks the mount must be one the bot knows about. The prefix match also
-// accepts a mount cut short by the 64 byte callback limit enforced in
-// getThresholdResourceText, which is the only way a long mount name reaches here.
+// For disks the mount must be one the bot knows about.
 func resolveThresholdResource(ctx *AppContext, res string) (canonical string, mount string, ok bool) {
 	if res == "" || len(res) > 96 {
 		return "", "", false
@@ -130,33 +130,45 @@ func resolveThresholdResource(ctx *AppContext, res string) (canonical string, mo
 	if !isDisk || raw == "" {
 		return "", "", false
 	}
-	mount = longestKnownMountPrefix(ctx, raw)
+	mount = knownMount(ctx, raw)
 	if mount == "" {
 		return "", "", false
 	}
 	return "disk:" + mount, mount, true
 }
 
-// longestKnownMountPrefix returns the known mount equal to raw, or the longest
-// known mount raw starts with.
-func longestKnownMountPrefix(ctx *AppContext, raw string) string {
-	best := ""
-	consider := func(name string) {
-		if name != "" && strings.HasPrefix(raw, name) && len(name) > len(best) {
-			best = name
-		}
-	}
+// knownMount returns the mount raw refers to, either by path or by the short
+// token of the keyboards, or "". The match is exact: a prefix match would let
+// the button of /mnt/data2 write the thresholds of /mnt/data.
+func knownMount(ctx *AppContext, raw string) string {
+	mounts := map[string]bool{}
 	if cfg := ctx.Cfg(); cfg != nil {
 		for name := range cfg.Notifications.SecondaryDisks {
-			consider(name)
+			mounts[name] = true
 		}
 	}
 	if stats, ready := ctx.Stats.Get(); ready {
 		for name := range stats.SecondaryVols {
-			consider(name)
+			mounts[name] = true
 		}
 	}
-	return best
+	if mounts[raw] && raw != "" {
+		return raw
+	}
+	// Registering every known mount makes the tokens of a keyboard rendered
+	// before a restart resolve too. Sorted, so collisions resolve the same way.
+	names := make([]string, 0)
+	for name := range mounts {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	registerCallbackMounts(names)
+	if mount := lookupCallbackMounts(raw); mounts[mount] {
+		return mount
+	}
+	return ""
 }
 
 // parseThresholdAction splits `<actionPrefix><w|c>_<resource>` into its level and
@@ -237,7 +249,9 @@ func thresholdValue(cfg *Config, res, mount, level string) (float64, bool) {
 	if strings.HasPrefix(res, "disk:") {
 		diskCfg, ok := cfg.Notifications.SecondaryDisks[mount]
 		if !ok {
-			return 0, false
+			// A volume seen at runtime but absent from the config runs on these
+			// defaults (see SecondaryDiskMonitor).
+			diskCfg = ResourceConfig{Enabled: true, WarningThreshold: 90, CriticalThreshold: 95}
 		}
 		if warning {
 			return diskCfg.WarningThreshold, true
@@ -480,6 +494,24 @@ func handleSettingsCallback(ctx *AppContext, bot BotAPI, chatID int64, msgID int
 		return true
 	}
 
+	if data == "quiet_set_hours" {
+		ctx.Bot.SetPendingAction("set_quiet_hours")
+		safeSend(bot, newMarkdownMessage(chatID, ctx.Tr("quiet_prompt")))
+		return true
+	}
+
+	if data == "prune_hour_inc" || data == "prune_hour_dec" {
+		step := 1
+		if data == "prune_hour_dec" {
+			step = 23
+		}
+		ctx.Settings.SetDockerPruneHour((ctx.Settings.GetDockerPrune().Hour + step) % 24)
+		saveState(ctx)
+		text, kb := getDockerPruneSettingsText(ctx)
+		editMessage(bot, chatID, msgID, text, &kb)
+		return true
+	}
+
 	if strings.HasPrefix(data, "prune_day_") {
 		day := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(data, "prune_day_")))
 		// The weekday used to be stored verbatim from the payload and then
@@ -511,7 +543,7 @@ func handleAIAnalyzeCritical(ctx *AppContext, bot BotAPI, chatID int64, msgID in
 		diagnosis, errDiag := AnalyzeCriticalAlerts(ctx, func(model string) {})
 		if errDiag != nil {
 			edit := newMarkdownEdit(chatID, sentMsg.MessageID,
-				fmt.Sprintf("❌ %s: %s", ctx.Tr("docker_ai_error"), sanitizeErr(errDiag)), nil)
+				fmt.Sprintf("❌ %s: `%s`", ctx.Tr("docker_ai_error"), codeText(sanitizeErr(errDiag).Error())), nil)
 			safeSend(bot, edit)
 			return
 		}
@@ -556,6 +588,14 @@ func handleProcKill(ctx *AppContext, bot BotAPI, chatID int64, msgID int, _ *tgb
 		pid, ok := parsePID(rawPID)
 		if !ok {
 			rejectCallback(ctx, bot, chatID, "proc_kill", data, ctx.Tr("err_invalid_pid"))
+			editProcessMenu(bot, chatID, msgID, ctx)
+			return true
+		}
+
+		// Killing init takes the NAS down and killing ourselves ends the
+		// conversation: neither is what a process list is for.
+		if pid == 1 || pid == os.Getpid() {
+			rejectCallback(ctx, bot, chatID, "proc_kill", data, ctx.Tr("proc_protected"))
 			editProcessMenu(bot, chatID, msgID, ctx)
 			return true
 		}

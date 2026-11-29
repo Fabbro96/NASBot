@@ -44,7 +44,7 @@ func generateDailyReport(ctx *AppContext, greeting string, onModelChange func(st
 
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("*%s*\n", greeting))
-	b.WriteString(fmt.Sprintf("_%s_\n\n", now.Format("Mon 02/01")))
+	b.WriteString(fmt.Sprintf("_%s %s_\n\n", getWeekdayShortName(ctx, int(now.Weekday())), now.Format("02/01")))
 
 	if aiReport != "" {
 		b.WriteString(aiReport)
@@ -62,7 +62,7 @@ func generateDailyReport(ctx *AppContext, greeting string, onModelChange func(st
 				icon = "⚙️"
 			}
 			timeStr := e.Time.In(ctx.State.TimeLocation).Format("15:04")
-			b.WriteString(fmt.Sprintf("%s %s %s\n", icon, timeStr, format.Truncate(e.Message, 35)))
+			b.WriteString(fmt.Sprintf("%s %s %s\n", icon, timeStr, escapeMarkdown(format.Truncate(e.Message, 64))))
 		}
 		b.WriteString("\n")
 	}
@@ -140,7 +140,7 @@ func generateReport(ctx *AppContext, manual bool, onModelChange func(string)) st
 	events = filterEventsSince(events, midnight)
 	filteredEvents := filterSignificantEvents(events)
 
-	periodDesc := fmt.Sprintf("00:00 → %s (today)", now.Format("15:04"))
+	periodDesc := fmt.Sprintf("00:00 → %s (%s)", now.Format("15:04"), ctx.Tr("today"))
 
 	aiReport, aiErr := generateAIReport(ctx, filteredEvents, onModelChange)
 
@@ -149,7 +149,7 @@ func generateReport(ctx *AppContext, manual bool, onModelChange func(string)) st
 	b.WriteString(fmt.Sprintf("%s\n\n", now.Format("02/01 15:04")))
 
 	if aiErr != nil {
-		b.WriteString(fmt.Sprintf(ctx.Tr("llm_error"), aiErr))
+		b.WriteString(fmt.Sprintf(ctx.Tr("llm_error"), escapeMarkdown(aiErr.Error())))
 	}
 
 	if aiReport != "" {
@@ -157,7 +157,7 @@ func generateReport(ctx *AppContext, manual bool, onModelChange func(string)) st
 	} else if len(filteredEvents) > 0 {
 		b.WriteString(fmt.Sprintf("*%s*\n", ctx.Tr("report_events")))
 		for _, e := range filteredEvents {
-			b.WriteString(fmt.Sprintf("- %s %s\n", e.Time.In(ctx.State.TimeLocation).Format("15:04"), format.Truncate(e.Message, 64)))
+			b.WriteString(fmt.Sprintf("- %s %s\n", e.Time.In(ctx.State.TimeLocation).Format("15:04"), escapeMarkdown(format.Truncate(e.Message, 64))))
 		}
 		b.WriteString("\n")
 	}
@@ -185,7 +185,7 @@ func generateReport(ctx *AppContext, manual bool, onModelChange func(string)) st
 // The old filter compared against the literal "for 30s" and "for 1m", which
 // never matched the second form (time.Duration renders 60s as "1m0s") and only
 // caught one exact duration.
-var reStressDurationTail = regexp.MustCompile(`\sfor\s+((?:\d+[hms])+)$`)
+var reStressDurationTail = regexp.MustCompile(`(?:\s(?:for|per|durante|seit|протягом)\s+|已持续\s*)((?:\d+[hms])+)$`)
 
 // filterSignificantEvents drops transient stress blips: a resource that crossed
 // the threshold for less than a minute carries no information for the daily

@@ -6,11 +6,12 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
-	"nasbot/pkg/model"
+	pmodel "nasbot/pkg/model"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
@@ -34,7 +35,7 @@ type dockerContainerRaw struct {
 const dockerErrLogInterval = 5 * time.Minute
 
 var (
-	dockerErrLogMu   model.Mutex
+	dockerErrLogMu   pmodel.Mutex
 	dockerErrLastLog time.Time
 	dockerErrLastMsg string
 )
@@ -299,10 +300,10 @@ func getDockerMenuText(ctx *AppContext) (string, *tgbotapi.InlineKeyboardMarkup)
 	running, stopped := 0, 0
 	for _, c := range containers {
 		icon := "⏸"
-		statusText := "stopped"
+		statusText := ctx.Tr("status_stopped")
 		if c.Running {
 			icon = "▶️"
-			statusText = parseUptime(c.Status)
+			statusText = containerUptime(ctx, c.Status)
 			running++
 		} else {
 			stopped++
@@ -322,7 +323,7 @@ func getDockerMenuText(ctx *AppContext) (string, *tgbotapi.InlineKeyboardMarkup)
 				icon = "▶"
 			}
 			row = append(row, tgbotapi.NewInlineKeyboardButtonData(
-				fmt.Sprintf("%s %s", icon, truncate(c.Name, 10)),
+				fmt.Sprintf("%s %s", icon, truncate(c.Name, 18)),
 				containerCallbackData("select", newDockerContainerRef(c)),
 			))
 		}
@@ -535,14 +536,14 @@ func getDockerStatsText(ctx *AppContext) string {
 	out, err := runCommandStdout(timeoutCtx, "docker", "stats", "--no-stream", "--format", "{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}|{{.MemPerc}}")
 	if err != nil {
 		if timeoutCtx.Err() == context.DeadlineExceeded {
-			return "*timeout*"
+			return "⏱ " + ctx.Tr("docker_stats_timeout")
 		}
-		return "*stats n/a*"
+		return "⚠️ " + ctx.Tr("docker_stats_unavailable")
 	}
 
 	var b strings.Builder
 	b.WriteString("📊 *" + ctx.Tr("docker_stats_title") + "*\n```\n")
-	fmt.Fprintf(&b, "%-12s %5s %5s %s\n", "NAME", "CPU", "MEM%", "MEM")
+	fmt.Fprintf(&b, "%-12s %6s %6s %s\n", "NAME", "CPU", "MEM%", "MEM")
 	b.WriteString("─────────────────────────────\n")
 
 	rows := 0
@@ -555,7 +556,7 @@ func getDockerStatsText(ctx *AppContext) string {
 			continue
 		}
 		rows++
-		fmt.Fprintf(&b, "%-12s %5s %5s %s\n",
+		fmt.Fprintf(&b, "%-12s %6s %6s %s\n",
 			truncate(row.Name, 12), row.CPUPerc, row.MemPerc, shortenDockerMemUsage(row.MemUsage))
 	}
 
@@ -581,8 +582,8 @@ func getContainerStats(containerName string) string {
 
 	// Only the first row describes the container asked for; `docker stats` with
 	// an argument still emits one line per running container on some versions.
-	for _, line := range splitNonEmptyLines(string(out)) {
-		row, ok := parseContainerStatsRow(line)
+	if lines := splitNonEmptyLines(string(out)); len(lines) > 0 {
+		row, ok := parseContainerStatsRow(lines[0])
 		if !ok {
 			return ""
 		}
@@ -651,15 +652,15 @@ func showContainerActions(ctx *AppContext, bot BotAPI, chatID int64, msgID int, 
 
 	var b strings.Builder
 	icon := "⏸"
-	statusText := "stopped"
+	statusText := ctx.Tr("status_stopped")
 	if container.Running {
 		icon = "▶️"
-		statusText = parseUptime(container.Status)
+		statusText = containerUptime(ctx, container.Status)
 	}
 
 	fmt.Fprintf(&b, "%s *%s*\n\n", icon, container.Name)
 	fmt.Fprintf(&b, ctx.Tr("docker_status"), statusText)
-	fmt.Fprintf(&b, ctx.Tr("docker_image"), truncate(container.Image, 20))
+	fmt.Fprintf(&b, ctx.Tr("docker_image"), truncate(container.Image, 48))
 	cID := container.ID
 	if len(cID) > 12 {
 		cID = cID[:12]
@@ -748,7 +749,7 @@ func executeContainerAction(ctx *AppContext, bot BotAPI, chatID int64, msgID int
 	}
 	containerName := container.Name
 
-	editMessage(bot, chatID, msgID, fmt.Sprintf("... `%s` %s", containerName, action), nil)
+	editMessage(bot, chatID, msgID, fmt.Sprintf("⏳ %s `%s`", ctx.Tr(action), containerName), nil)
 
 	var output []byte
 	var err error
@@ -770,8 +771,8 @@ func executeContainerAction(ctx *AppContext, bot BotAPI, chatID int64, msgID int
 		if errMsg == "" {
 			errMsg = sanitizeErr(err).Error()
 		}
-		resultText = fmt.Sprintf(ctx.Tr("docker_action_err"), action, containerName, errMsg)
-		ctx.State.AddEvent("warning", fmt.Sprintf("Error %s container %s: %s", action, containerName, errMsg))
+		resultText = fmt.Sprintf(ctx.Tr("docker_action_err"), ctx.Tr(action), containerName, codeText(errMsg))
+		ctx.State.AddEvent("warning", fmt.Sprintf(ctx.Tr("ev_container_err"), ctx.Tr(action), containerName, errMsg))
 	} else {
 		actionPast := map[string]string{
 			"start":   ctx.Tr("docker_started"),
@@ -780,13 +781,13 @@ func executeContainerAction(ctx *AppContext, bot BotAPI, chatID int64, msgID int
 			"kill":    ctx.Tr("docker_killed"),
 		}[action]
 		resultText = fmt.Sprintf(ctx.Tr("docker_action_ok"), containerName, actionPast)
-		ctx.State.AddEvent("info", fmt.Sprintf("Container %s: %s (manual)", containerName, action))
+		ctx.State.AddEvent("info", fmt.Sprintf(ctx.Tr("ev_container_action"), containerName, ctx.Tr(action)))
 	}
 
 	kb := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData("🐳 "+ctx.Tr("docker_menu_home_containers"), "show_docker"),
-			tgbotapi.NewInlineKeyboardButtonData("🏠 "+ctx.Tr("docker_menu_home"), "back_main"),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("docker_menu_home"), "back_main"),
 		),
 	)
 	editMessage(bot, chatID, msgID, resultText, &kb)
@@ -803,9 +804,9 @@ func showContainerLogs(ctx *AppContext, bot BotAPI, chatID int64, msgID int, ref
 	if err != nil {
 		text = fmt.Sprintf(ctx.Tr("docker_logs_err"), sanitizeErr(err))
 	} else {
-		logs := string(out)
+		logs := codeText(strings.ToValidUTF8(string(out), ""))
 		if len(logs) > 3500 {
-			logs = logs[len(logs)-3500:]
+			logs = strings.ToValidUTF8(logs[len(logs)-3500:], "")
 		}
 		if logs == "" {
 			logs = ctx.Tr("docker_logs_empty")
@@ -815,8 +816,8 @@ func showContainerLogs(ctx *AppContext, bot BotAPI, chatID int64, msgID int, ref
 
 	rows := [][]tgbotapi.InlineKeyboardButton{
 		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("🔄 "+ctx.Tr("docker_menu_refresh"), containerCallbackData("logs", ref)),
-			tgbotapi.NewInlineKeyboardButtonData("⬅️ "+ctx.Tr("back"), containerCallbackData("select", ref)),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("docker_menu_refresh"), containerCallbackData("logs", ref)),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("back"), containerCallbackData("select", ref)),
 		),
 	}
 	// Add AI analysis button if Gemini is configured
@@ -840,7 +841,7 @@ func showContainerAIAnalysis(ctx *AppContext, bot BotAPI, chatID int64, msgID in
 	}
 
 	// Show loading
-	modelName := "gemini-3.1-flash-lite"
+	modelName := geminiModels(ctx)[0]
 	loadingText := fmt.Sprintf("⏳ %s\n_(%s)_", ctx.Tr("docker_ai_analyzing"), modelName)
 	edit := tgbotapi.NewEditMessageText(chatID, msgID, loadingText)
 	edit.ParseMode = "Markdown"
@@ -852,21 +853,21 @@ func showContainerAIAnalysis(ctx *AppContext, bot BotAPI, chatID int64, msgID in
 
 	out, err := runCommandOutput(timeoutCtx, "docker", "logs", "--tail", "100", ref.name)
 	if err != nil {
-		errText := fmt.Sprintf("❌ %s: %v", ctx.Tr("docker_logs_err_short"), sanitizeErr(err))
+		errText := fmt.Sprintf("❌ %s: `%s`", ctx.Tr("docker_logs_err_short"), codeText(sanitizeErr(err).Error()))
 		kb := tgbotapi.NewInlineKeyboardMarkup(
 			tgbotapi.NewInlineKeyboardRow(
-				tgbotapi.NewInlineKeyboardButtonData("⬅️ "+ctx.Tr("back"), containerCallbackData("logs", ref)),
+				tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("back"), containerCallbackData("logs", ref)),
 			),
 		)
 		editMessage(bot, chatID, msgID, errText, &kb)
 		return
 	}
 
-	logs := string(out)
+	logs := strings.ToValidUTF8(pmodel.SanitizeSecrets(string(out)), "")
 	if strings.TrimSpace(logs) == "" {
 		kb := tgbotapi.NewInlineKeyboardMarkup(
 			tgbotapi.NewInlineKeyboardRow(
-				tgbotapi.NewInlineKeyboardButtonData("⬅️ "+ctx.Tr("back"), containerCallbackData("logs", ref)),
+				tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("back"), containerCallbackData("logs", ref)),
 			),
 		)
 		editMessage(bot, chatID, msgID, "📭 "+ctx.Tr("docker_logs_empty"), &kb)
@@ -875,10 +876,10 @@ func showContainerAIAnalysis(ctx *AppContext, bot BotAPI, chatID int64, msgID in
 
 	// Truncate logs if too long for prompt
 	if len(logs) > 6000 {
-		logs = logs[len(logs)-6000:]
+		logs = strings.ToValidUTF8(logs[len(logs)-6000:], "")
 	}
 
-	prompt := fmt.Sprintf(ctx.Tr("docker_ai_prompt"), ref.name, logs)
+	prompt := fmt.Sprintf(ctx.Tr("docker_ai_prompt"), ref.name, logs, aiLanguageName(ctx))
 
 	analysis, err := callGeminiWithFallback(ctx, prompt, func(model string) {
 		newText := fmt.Sprintf("⏳ %s\n_(%s)_", ctx.Tr("docker_ai_analyzing"), model)
@@ -889,11 +890,11 @@ func showContainerAIAnalysis(ctx *AppContext, bot BotAPI, chatID int64, msgID in
 
 	if err != nil {
 		slog.Error("Docker AI log analysis error", "container", ref.name, "err", err)
-		errText := fmt.Sprintf("❌ %s\n\n_Error: %v_", ctx.Tr("docker_ai_error"), sanitizeErr(err))
+		errText := fmt.Sprintf("❌ %s\n\n`%s`", ctx.Tr("docker_ai_error"), codeText(sanitizeErr(err).Error()))
 		kb := tgbotapi.NewInlineKeyboardMarkup(
 			tgbotapi.NewInlineKeyboardRow(
 				tgbotapi.NewInlineKeyboardButtonData("🔄 "+ctx.Tr("docker_ai_analyze"), containerCallbackData("ailog", ref)),
-				tgbotapi.NewInlineKeyboardButtonData("⬅️ "+ctx.Tr("back"), containerCallbackData("logs", ref)),
+				tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("back"), containerCallbackData("logs", ref)),
 			),
 		)
 		edit := tgbotapi.NewEditMessageText(chatID, msgID, errText)
@@ -909,8 +910,8 @@ func showContainerAIAnalysis(ctx *AppContext, bot BotAPI, chatID int64, msgID in
 	result := fmt.Sprintf("🤖 *%s — %s*\n\n%s", ctx.Tr("docker_ai_title"), ref.name, analysis)
 	kb := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("📜 "+ctx.Tr("logs"), containerCallbackData("logs", ref)),
-			tgbotapi.NewInlineKeyboardButtonData("⬅️ "+ctx.Tr("back"), containerCallbackData("select", ref)),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("logs"), containerCallbackData("logs", ref)),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("back"), containerCallbackData("select", ref)),
 		),
 	)
 	finalEdit := tgbotapi.NewEditMessageText(chatID, msgID, result)
@@ -960,7 +961,7 @@ func handleContainerCommand(ctx *AppContext, bot BotAPI, chatID int64, args stri
 			return
 		}
 	}
-	safeSend(bot, tgbotapi.NewMessage(chatID, fmt.Sprintf(ctx.Tr("docker_container_not_found"), args)))
+	safeSend(bot, newMarkdownMessage(chatID, fmt.Sprintf(ctx.Tr("docker_container_not_found"), codeText(args))))
 }
 
 // handleKillCommand handles the /kill command
@@ -980,12 +981,12 @@ func handleKillCommand(ctx *AppContext, bot BotAPI, chatID int64, args string) {
 	}
 
 	if found == nil {
-		sendMarkdown(bot, chatID, fmt.Sprintf(ctx.Tr("docker_container_not_found"), args))
+		sendMarkdown(bot, chatID, fmt.Sprintf(ctx.Tr("docker_container_not_found"), codeText(args)))
 		return
 	}
 
 	if !found.Running {
-		sendMarkdown(bot, chatID, fmt.Sprintf("⏸ Container `%s` %s", found.Name, ctx.Tr("status_not_running")))
+		sendMarkdown(bot, chatID, fmt.Sprintf("⏸ `%s`: %s", found.Name, ctx.Tr("status_not_running")))
 		return
 	}
 
@@ -1009,8 +1010,8 @@ func askDockerRestartConfirmation(ctx *AppContext, bot BotAPI, chatID int64) {
 
 	kb := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("✅ "+ctx.Tr("yes"), "confirm_restart_docker"),
-			tgbotapi.NewInlineKeyboardButtonData("❌ "+ctx.Tr("no"), "cancel_restart_docker"),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("yes"), "confirm_restart_docker"),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("no"), "cancel_restart_docker"),
 		),
 	)
 
@@ -1026,8 +1027,8 @@ func askDockerRestartConfirmationEdit(ctx *AppContext, bot BotAPI, chatID int64,
 
 	kb := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("✅ "+ctx.Tr("yes"), "confirm_restart_docker"),
-			tgbotapi.NewInlineKeyboardButtonData("❌ "+ctx.Tr("no"), "cancel_restart_docker"),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("yes"), "confirm_restart_docker"),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("no"), "cancel_restart_docker"),
 		),
 	)
 	editMessage(bot, chatID, msgID, text, &kb)
@@ -1051,8 +1052,8 @@ func askRestartAllContainersConfirmation(ctx *AppContext, bot BotAPI, chatID int
 
 	kb := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("✅ "+ctx.Tr("yes"), "confirm_restart_all"),
-			tgbotapi.NewInlineKeyboardButtonData("❌ "+ctx.Tr("no"), "cancel_restart_all"),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("yes"), "confirm_restart_all"),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("no"), "cancel_restart_all"),
 		),
 	)
 	editMessage(bot, chatID, msgID, text, &kb)
@@ -1120,15 +1121,27 @@ func executeRestartAllContainers(ctx *AppContext, bot BotAPI, chatID int64, msgI
 		}
 	}
 
-	ctx.State.AddEvent("action", fmt.Sprintf("Restart all containers: %d ok, %d failed", len(succeeded), len(failed)))
+	ctx.State.AddEvent("action", fmt.Sprintf(ctx.Tr("ev_restart_all"), len(succeeded), len(failed)))
 
 	kb := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData("🐳 "+ctx.Tr("docker_menu_home_containers"), "show_docker"),
-			tgbotapi.NewInlineKeyboardButtonData("🏠 "+ctx.Tr("docker_menu_home"), "back_main"),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("docker_menu_home"), "back_main"),
 		),
 	)
 	editMessage(bot, chatID, msgID, b.String(), &kb)
+}
+
+// restartDockerService restarts the host's Docker daemon. The container image has
+// no init system of its own, so there the command runs in the host namespaces.
+func restartDockerService(ctx context.Context) ([]byte, error) {
+	if os.Getenv("NASBOT_DOCKER") == "true" && commandExists("nsenter") {
+		return runCommandOutput(ctx, "nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "systemctl", "restart", "docker")
+	}
+	if commandExists("systemctl") {
+		return runCommandOutput(ctx, "systemctl", "restart", "docker")
+	}
+	return runCommandOutput(ctx, "service", "docker", "restart")
 }
 
 // executeDockerServiceRestart restarts the Docker service
@@ -1138,30 +1151,24 @@ func executeDockerServiceRestart(ctx *AppContext, bot BotAPI, chatID int64, msgI
 	timeoutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	var output []byte
-	var err error
-	if commandExists("systemctl") {
-		output, err = runCommandOutput(timeoutCtx, "systemctl", "restart", "docker")
-	} else {
-		output, err = runCommandOutput(timeoutCtx, "service", "docker", "restart")
-	}
+	output, err := restartDockerService(timeoutCtx)
 	var resultText string
 	if err != nil {
 		errMsg := strings.TrimSpace(string(output))
 		if errMsg == "" {
 			errMsg = sanitizeErr(err).Error()
 		}
-		resultText = fmt.Sprintf(ctx.Tr("docker_restart_err"), errMsg)
-		ctx.State.AddEvent("critical", fmt.Sprintf("Docker restart failed: %s", errMsg))
+		resultText = fmt.Sprintf(ctx.Tr("docker_restart_err"), codeText(errMsg))
+		ctx.State.AddEvent("critical", fmt.Sprintf(ctx.Tr("ev_docker_restart_failed"), errMsg))
 	} else {
 		resultText = ctx.Tr("docker_restart_sent")
-		ctx.State.AddEvent("action", "Docker service restarted (manual)")
+		ctx.State.AddEvent("action", ctx.Tr("ev_docker_restarted"))
 	}
 
 	kb := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData("🐳 "+ctx.Tr("docker_menu_home_containers"), "show_docker"),
-			tgbotapi.NewInlineKeyboardButtonData("🏠 "+ctx.Tr("docker_menu_home"), "back_main"),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("docker_menu_home"), "back_main"),
 		),
 	)
 	editMessage(bot, chatID, msgID, resultText, &kb)

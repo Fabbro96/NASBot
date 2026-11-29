@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	pmodel "nasbot/pkg/model"
 )
 
 // AnalyzeCriticalAlerts fetches system context and asks Gemini to diagnose the issue.
@@ -12,24 +14,12 @@ func AnalyzeCriticalAlerts(ctx *AppContext, onModelChange func(string)) (string,
 	// Optional feature: without a key the handler degrades to a plain message
 	// instead of failing, and the API key never reaches logs or the chat.
 	if geminiAPIKey(ctx) == "" {
-		return "❌ Gemini API Key not configured.", nil
+		return "❌ " + ctx.Tr("health_no_gemini"), nil
 	}
 
 	sysContext := fetchSystemContextForAI()
 
-	lang := "English"
-	switch ctx.Settings.GetLanguage() {
-	case "it":
-		lang = "Italian"
-	case "es":
-		lang = "Spanish"
-	case "de":
-		lang = "German"
-	case "zh":
-		lang = "Chinese"
-	case "uk":
-		lang = "Ukrainian"
-	}
+	lang := aiLanguageName(ctx)
 
 	prompt := fmt.Sprintf(`You are "NasBot", an intelligent home NAS assistant.
 A critical alert was just triggered by the system monitors. The user wants you to analyze the current system state and logs to find the root cause of the issue and suggest a fix.
@@ -49,7 +39,7 @@ A critical alert was just triggered by the system monitors. The user wants you t
 **REQUIRED REPORT STRUCTURE:**
 (Do not add a greeting or footer)
 
-🚨 *Diagnosi AI*
+🚨 *AI diagnosis* (translate this title into the requested language)
 - What caused the critical alert?
 - What process/container is responsible?
 - Suggested command or action to fix it.
@@ -83,7 +73,7 @@ func fetchSystemContextForAI() string {
 	cancel2()
 	if err == nil {
 		sb.WriteString("Recent Syslog:\n")
-		sb.WriteString(string(outSyslog))
+		sb.WriteString(pmodel.SanitizeSecrets(string(outSyslog)))
 		sb.WriteString("\n\n")
 	}
 

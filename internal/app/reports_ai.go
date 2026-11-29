@@ -90,7 +90,7 @@ func generateAIReport(ctx *AppContext, events []ReportEvent, onModelChange func(
 	}
 
 	if len(events) == 0 {
-		return "- No noteworthy events recorded.", nil
+		return ctx.Tr("report_no_events"), nil
 	}
 
 	var sysContext strings.Builder
@@ -102,19 +102,7 @@ func generateAIReport(ctx *AppContext, events []ReportEvent, onModelChange func(
 	}
 	sysContext.WriteString(fmt.Sprintf("Events:\n%s", eventsInfo))
 
-	lang := "English"
-	switch ctx.Settings.GetLanguage() {
-	case "it":
-		lang = "Italian"
-	case "es":
-		lang = "Spanish"
-	case "de":
-		lang = "German"
-	case "zh":
-		lang = "Chinese"
-	case "uk":
-		lang = "Ukrainian"
-	}
+	lang := aiLanguageName(ctx)
 
 	prompt := fmt.Sprintf(`You are "NasBot", an intelligent home NAS assistant.
 A system report is being generated and I need you to summarize the recent system events.
@@ -134,7 +122,7 @@ A system report is being generated and I need you to summarize the recent system
 **REQUIRED REPORT STRUCTURE:**
 (Do not add a greeting or footer)
 
-⚠️ *Events & Alerts*
+⚠️ *Events & Alerts* (translate this title into the requested language)
 - Categorize events (e.g., - Critical:, - Network:, - Maintenance:).
 - Summarize anomalies accurately. Do not invent details.
 
@@ -143,33 +131,92 @@ A system report is being generated and I need you to summarize the recent system
 	return callGeminiWithFallback(ctx, prompt, onModelChange)
 }
 
-func callGeminiWithFallback(ctx *AppContext, prompt string, onModelChange func(string)) (string, error) {
-	models := []string{"gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-3.1-pro-preview"}
+// defaultGeminiModels is the fallback chain, cheapest and fastest first. The
+// three pinned ids are stable and on the free tier; the trailing alias is moved
+// by Google to the current Flash release, so the chain keeps working after the
+// pinned models are retired. gemini_models in config.json overrides the list.
+var defaultGeminiModels = []string{
+	"gemini-3.5-flash-lite",
+	"gemini-3.8-flash",
+	"gemini-4-hydrogen",
+	"gemini-flash-latest",
+}
 
-	c, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+const (
+	geminiOverallTimeout = 120 * time.Second
+	geminiCallTimeout    = 45 * time.Second
+)
+
+var reGeminiModel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+
+// geminiModels returns the models to try, in order. Never empty.
+func geminiModels(ctx *AppContext) []string {
+	if ctx != nil {
+		if cfg := ctx.Cfg(); cfg != nil {
+			var models []string
+			for _, m := range cfg.GeminiModels {
+				// The name becomes a URL path segment.
+				if m = strings.TrimPrefix(strings.TrimSpace(m), "models/"); reGeminiModel.MatchString(m) {
+					models = append(models, m)
+				}
+			}
+			if len(models) > 0 {
+				return models
+			}
+		}
+	}
+	return append([]string(nil), defaultGeminiModels...)
+}
+
+// aiLanguageName is the language the model must answer in, named in English.
+func aiLanguageName(ctx *AppContext) string {
+	names := map[string]string{"it": "Italian", "es": "Spanish", "de": "German", "zh": "Chinese", "uk": "Ukrainian"}
+	if ctx != nil && ctx.Settings != nil {
+		if name, ok := names[ctx.Settings.GetLanguage()]; ok {
+			return name
+		}
+	}
+	return "English"
+}
+
+// errGeminiAuth marks a rejected API key: no other model can succeed with it.
+var errGeminiAuth = errors.New("gemini API key rejected")
+
+func callGeminiWithFallback(ctx *AppContext, prompt string, onModelChange func(string)) (string, error) {
+	c, cancel := context.WithTimeout(context.Background(), geminiOverallTimeout)
 	defer cancel()
 
-	var summary string
-	var err error
-
-	for _, model := range models {
+	var failures []string
+	for _, model := range geminiModels(ctx) {
 		if onModelChange != nil {
 			onModelChange(model)
 		}
-		summary, err = callGeminiAPIWithError(ctx, c, prompt, model)
+		summary, err := callGeminiAPIWithError(ctx, c, prompt, model)
 		if err == nil {
 			return summary, nil
 		}
-
-		select {
-		case <-c.Done():
-			// err is already sanitized: it can be logged as-is.
-			slog.Error("Gemini: Overall timeout", "model", model, "err", err)
+		// err is already sanitized: it can be logged as-is.
+		slog.Warn("Gemini model failed", "model", model, "err", err)
+		if errors.Is(err, errGeminiAuth) {
+			return "", err
+		}
+		failures = append(failures, fmt.Sprintf("%s: %v", model, err))
+		if c.Err() != nil {
 			return "", errors.New("overall timeout")
-		default:
 		}
 	}
-	return "", err
+	return "", errors.New(strings.Join(failures, "; "))
+}
+
+// geminiHTTPClient reuses the application transport without its 30s client
+// timeout, which would cut a slow model short of geminiCallTimeout.
+func geminiHTTPClient(ctx *AppContext) *http.Client {
+	if ctx != nil && ctx.HTTP != nil {
+		client := *ctx.HTTP
+		client.Timeout = geminiCallTimeout
+		return &client
+	}
+	return &http.Client{Timeout: geminiCallTimeout}
 }
 
 // callGeminiAPIWithError is the only entry point to the Gemini HTTP layer.
@@ -178,6 +225,10 @@ func callGeminiWithFallback(ctx *AppContext, prompt string, onModelChange func(s
 func callGeminiAPIWithError(ctx *AppContext, parentCtx context.Context, prompt string, model string) (string, error) {
 	apiKey := geminiAPIKey(ctx)
 	text, err := callGeminiAPI(ctx, parentCtx, prompt, model, apiKey)
+	if errors.Is(err, errGeminiAuth) {
+		// A constant with no secret in it; redaction would lose its identity.
+		return "", errGeminiAuth
+	}
 	if err != nil {
 		return "", sanitizeGeminiError(err, apiKey)
 	}
@@ -200,8 +251,9 @@ func callGeminiAPI(ctx *AppContext, parentCtx context.Context, prompt string, mo
 			{"parts": []map[string]string{{"text": prompt}}},
 		},
 		"generationConfig": map[string]interface{}{
-			"temperature":     0.7,
-			"maxOutputTokens": 8192,
+			// No temperature: current models ignore it. Thinking tokens count
+			// against this cap, so it must leave room for the answer.
+			"maxOutputTokens": 16384,
 		},
 	}
 
@@ -210,7 +262,7 @@ func callGeminiAPI(ctx *AppContext, parentCtx context.Context, prompt string, mo
 		return "", err
 	}
 
-	c, cancel := context.WithTimeout(parentCtx, 15*time.Second)
+	c, cancel := context.WithTimeout(parentCtx, geminiCallTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(c, http.MethodPost, url, bytes.NewBuffer(jsonBody))
@@ -220,14 +272,7 @@ func callGeminiAPI(ctx *AppContext, parentCtx context.Context, prompt string, mo
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(geminiAPIKeyHeader, apiKey)
 
-	var client *http.Client
-	if ctx != nil {
-		client = ctx.HTTP
-	}
-	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
-	}
-
+	client := geminiHTTPClient(ctx)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -243,6 +288,9 @@ func callGeminiAPI(ctx *AppContext, parentCtx context.Context, prompt string, mo
 	if resp.StatusCode == 429 {
 		return "", fmt.Errorf("rate limited (429)")
 	}
+	if resp.StatusCode == http.StatusUnauthorized || strings.Contains(string(body), "API_KEY_INVALID") {
+		return "", errGeminiAuth
+	}
 	if resp.StatusCode != 200 {
 		// Truncate error body to avoid flooding logs
 		errBody := string(body)
@@ -256,28 +304,52 @@ func callGeminiAPI(ctx *AppContext, parentCtx context.Context, prompt string, mo
 		Candidates []struct {
 			Content struct {
 				Parts []struct {
-					Text string `json:"text"`
+					Text    string `json:"text"`
+					Thought bool   `json:"thought"`
 				} `json:"parts"`
 			} `json:"content"`
+			FinishReason string `json:"finishReason"`
 		} `json:"candidates"`
+		PromptFeedback struct {
+			BlockReason string `json:"blockReason"`
+		} `json:"promptFeedback"`
 	}
 
 	if err := json.Unmarshal(body, &result); err != nil {
 		return "", err
 	}
 
-	if len(result.Candidates) > 0 && len(result.Candidates[0].Content.Parts) > 0 {
-		text := strings.TrimSpace(result.Candidates[0].Content.Parts[0].Text)
-
-		// Clean up any rogue double asterisks into single ones for Telegram
-		text = reBold.ReplaceAllString(text, "*$1*")
-
-		// Replace headers (###, ##, #) with bolded text for Telegram
-		text = reH3.ReplaceAllString(text, "*$1*")
-		text = reH2.ReplaceAllString(text, "*$1*")
-		text = reH1.ReplaceAllString(text, "*$1*")
-
-		return text, nil
+	if reason := result.PromptFeedback.BlockReason; reason != "" {
+		return "", fmt.Errorf("prompt blocked: %s", reason)
 	}
-	return "", fmt.Errorf("empty response")
+	if len(result.Candidates) == 0 {
+		return "", errors.New("empty response")
+	}
+
+	// The answer can be split over several parts, and reasoning models put their
+	// thoughts in parts of their own: only the answer is for the user.
+	var answer strings.Builder
+	for _, part := range result.Candidates[0].Content.Parts {
+		if !part.Thought {
+			answer.WriteString(part.Text)
+		}
+	}
+	text := strings.TrimSpace(answer.String())
+	if text == "" {
+		if reason := result.Candidates[0].FinishReason; reason != "" && reason != "STOP" {
+			return "", fmt.Errorf("empty response (%s)", reason)
+		}
+		return "", errors.New("empty response")
+	}
+	return telegramMarkdown(text), nil
+}
+
+// telegramMarkdown converts the Markdown of models and release notes to the
+// legacy dialect Telegram accepts: single asterisks and no headers.
+func telegramMarkdown(text string) string {
+	text = reBold.ReplaceAllString(text, "*$1*")
+	for _, re := range []*regexp.Regexp{reH3, reH2, reH1} {
+		text = re.ReplaceAllString(text, "*$1*")
+	}
+	return text
 }

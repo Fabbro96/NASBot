@@ -365,7 +365,7 @@ func recordHealthcheckSuccess(ctx *AppContext, bot BotAPI) {
 		downtimeStr = event.Duration
 
 		slog.Warn("Healthchecks: downtime ended", "duration", event.Duration)
-		ctx.State.AddEvent("info", fmt.Sprintf("🟢 Healthchecks recovered (down for %s)", downtimeStr))
+		ctx.State.AddEvent("info", fmt.Sprintf(ctx.Tr("ev_hc_recovered"), downtimeStr))
 
 		shouldNotify = true
 	}
@@ -445,7 +445,7 @@ func recordHealthcheckFailure(ctx *AppContext, bot BotAPI, reason string) {
 		ctx.Monitor.Mu.Unlock() // Unlock before sending message to avoid deadlock if network is slow
 
 		// Persist the event in both the log and the state file.
-		ctx.State.AddEvent("warning", fmt.Sprintf("🔴 Healthchecks down: %s", reason))
+		ctx.State.AddEvent("warning", fmt.Sprintf(ctx.Tr("ev_hc_down"), reason))
 
 		// Notify user (respecting quiet hours)
 		if bot != nil && !ctx.IsQuietHours() {
@@ -463,7 +463,7 @@ func recordHealthcheckFailure(ctx *AppContext, bot BotAPI, reason string) {
 			}
 
 			msg := fmt.Sprintf(ctx.Tr("hc_down_alert"),
-				reason,
+				codeText(reason),
 				periodStr,
 				totalPings,
 				lastPingAgo)
@@ -521,7 +521,7 @@ func recordHealthcheckFailure(ctx *AppContext, bot BotAPI, reason string) {
 		slog.Error("Healthchecks silent past the configured timeout, triggering forced reboot",
 			"down_for", downtimeStr, "threshold", forceAfter, "gate", rebootGate)
 
-		ctx.State.AddEvent("critical", fmt.Sprintf("Forced reboot triggered: Healthchecks down for %s", downtimeStr))
+		ctx.State.AddEvent("critical", fmt.Sprintf(ctx.Tr("ev_hc_reboot"), downtimeStr))
 		saveState(ctx)
 
 		executeForcedReboot(ctx, bot, chatID, 0, "healthchecks-down-timeout")
@@ -611,9 +611,9 @@ func getHealthchecksStats(ctx *AppContext) string {
 			event := ctx.Monitor.Healthchecks.DowntimeEvents[i]
 			startStr := event.StartTime.In(ctx.State.TimeLocation).Format("02/01 15:04")
 			if event.EndTime.IsZero() {
-				sb.WriteString(fmt.Sprintf("• `%s` — _%s_ (ongoing)\n", startStr, event.Reason))
+				sb.WriteString(fmt.Sprintf("• `%s` — `%s` (%s)\n", startStr, codeText(event.Reason), ctx.Tr("health_ongoing")))
 			} else {
-				sb.WriteString(fmt.Sprintf("• `%s` — %s (%s)\n", startStr, event.Duration, event.Reason))
+				sb.WriteString(fmt.Sprintf("• `%s` — %s (`%s`)\n", startStr, event.Duration, codeText(event.Reason)))
 			}
 		}
 	}
@@ -649,9 +649,7 @@ func buildWatchdogStatusLocked(ctx *AppContext) string {
 
 	if ctx.Monitor.KwLastCheckError != "" {
 		errText := strings.ReplaceAll(ctx.Monitor.KwLastCheckError, "`", "'")
-		if len(errText) > 140 {
-			errText = errText[:140] + "..."
-		}
+		errText = format.Truncate(errText, 140)
 		b.WriteString(fmt.Sprintf(ctx.Tr("health_watchdogs_last_error"), errText))
 	}
 
@@ -765,13 +763,12 @@ func handleHealthCallback(ctx *AppContext, bot BotAPI, query *tgbotapi.CallbackQ
 
 	case "health_ai":
 		if cfg.GeminiAPIKey == "" {
-			cb := tgbotapi.NewCallback(query.ID, ctx.Tr("health_no_gemini"))
-			safeSend(bot, cb)
+			safeSend(bot, tgbotapi.NewMessage(chatID, "❌ "+ctx.Tr("health_no_gemini")))
 			return
 		}
 
 		// Show loading
-		modelName := "gemini-3.1-flash-lite"
+		modelName := geminiModels(ctx)[0]
 		loadingText := fmt.Sprintf("⏳ %s\n_(%s)_", ctx.Tr("health_analyzing"), modelName)
 		loadingMsg := tgbotapi.NewEditMessageText(chatID, msgID, loadingText)
 		loadingMsg.ParseMode = "Markdown"
@@ -779,7 +776,7 @@ func handleHealthCallback(ctx *AppContext, bot BotAPI, query *tgbotapi.CallbackQ
 
 		// Get AI analysis
 		aiContext := getHealthchecksAISummary(ctx)
-		prompt := fmt.Sprintf(ctx.Tr("health_ai_prompt"), aiContext)
+		prompt := fmt.Sprintf(ctx.Tr("health_ai_prompt"), aiContext) + "\n\nAnswer in " + aiLanguageName(ctx) + "."
 
 		analysis, err := callGeminiWithFallback(ctx, prompt, func(model string) {
 			// Update the loading message with the current model
@@ -790,13 +787,13 @@ func handleHealthCallback(ctx *AppContext, bot BotAPI, query *tgbotapi.CallbackQ
 		})
 		if err != nil {
 			slog.Error("Healthchecks AI error", "err", err)
-			errText := fmt.Sprintf("❌ %s\n\n_Error: %v_", ctx.Tr("health_ai_error"), sanitizeErr(err))
+			errText := fmt.Sprintf("❌ %s\n\n`%s`", ctx.Tr("health_ai_error"), codeText(sanitizeErr(err).Error()))
 			edit := tgbotapi.NewEditMessageText(chatID, msgID, errText)
 			edit.ParseMode = "Markdown"
 			keyboard := tgbotapi.NewInlineKeyboardMarkup(
 				tgbotapi.NewInlineKeyboardRow(
 					tgbotapi.NewInlineKeyboardButtonData("🔄 "+ctx.Tr("health_ai_analyze"), "health_ai"),
-					tgbotapi.NewInlineKeyboardButtonData("⬅️ "+ctx.Tr("back"), "health_refresh"),
+					tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("back"), "health_refresh"),
 				),
 			)
 			edit.ReplyMarkup = &keyboard
@@ -813,7 +810,7 @@ func handleHealthCallback(ctx *AppContext, bot BotAPI, query *tgbotapi.CallbackQ
 		edit.ParseMode = "Markdown"
 		keyboard := tgbotapi.NewInlineKeyboardMarkup(
 			tgbotapi.NewInlineKeyboardRow(
-				tgbotapi.NewInlineKeyboardButtonData("⬅️ "+ctx.Tr("back"), "health_refresh"),
+				tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("back"), "health_refresh"),
 			),
 		)
 		edit.ReplyMarkup = &keyboard
@@ -848,9 +845,6 @@ func handleHealthCallback(ctx *AppContext, bot BotAPI, query *tgbotapi.CallbackQ
 		edit.ReplyMarkup = &keyboard
 		safeSend(bot, edit)
 	}
-
-	// Answer callback to remove loading indicator
-	safeSend(bot, tgbotapi.NewCallback(query.ID, ""))
 }
 
 // pingHealthchecksStart sends a /start signal to healthchecks.io

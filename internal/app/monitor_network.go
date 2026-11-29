@@ -53,7 +53,7 @@ func checkNetworkHealth(ctx *AppContext, bot BotAPI, runCtx context.Context) {
 		if pingHost(runCtx, cfg.NetworkWatchdog.Gateway) {
 			pingOk = true
 		} else {
-			reasons = append(reasons, fmt.Sprintf("Gateway %s unreachable", cfg.NetworkWatchdog.Gateway))
+			reasons = append(reasons, fmt.Sprintf(ctx.Tr("net_down_reason_gateway"), cfg.NetworkWatchdog.Gateway))
 		}
 	}
 
@@ -64,12 +64,12 @@ func checkNetworkHealth(ctx *AppContext, bot BotAPI, runCtx context.Context) {
 		}
 	}
 	if !pingOk {
-		reasons = append(reasons, "No ping targets reachable")
+		reasons = append(reasons, ctx.Tr("net_down_reason_no_targets"))
 	}
 
 	dnsOk := checkDNS(runCtx, dnsHost)
 	if !dnsOk {
-		reasons = append(reasons, fmt.Sprintf("DNS lookup failed: %s", dnsHost))
+		reasons = append(reasons, fmt.Sprintf(ctx.Tr("net_down_reason_dns"), dnsHost))
 	}
 
 	// Healthy network
@@ -78,14 +78,20 @@ func checkNetworkHealth(ctx *AppContext, bot BotAPI, runCtx context.Context) {
 		var downSince time.Time
 		ctx.Monitor.Mu.Lock()
 		ctx.Monitor.NetFailCount = 0
+		// Re-armed only by a working network, also when the outage predates
+		// this process (NetDownSince is volatile, the flag is persisted).
+		rearmed := ctx.Monitor.NetForceRebootTriggered
+		ctx.Monitor.NetForceRebootTriggered = false
 		ctx.Monitor.NetConsecutiveDegraded = 0
 		if !ctx.Monitor.NetDownSince.IsZero() {
 			shouldNotify = cfg.NetworkWatchdog.RecoveryNotify
 			downSince = ctx.Monitor.NetDownSince
 			ctx.Monitor.NetDownSince = time.Time{}
-			ctx.Monitor.NetForceRebootTriggered = false
 		}
 		ctx.Monitor.Mu.Unlock()
+		if rearmed {
+			saveState(ctx)
+		}
 
 		if shouldNotify && !ctx.IsQuietHours() {
 			msg := fmt.Sprintf(ctx.Tr("net_recovered"), format.FormatDuration(time.Since(downSince)))
@@ -114,7 +120,7 @@ func checkNetworkHealth(ctx *AppContext, bot BotAPI, runCtx context.Context) {
 			if !ctx.IsQuietHours() {
 				safeSend(bot, m)
 			}
-			ctx.State.AddEvent("warning", "DNS lookup failure")
+			ctx.State.AddEvent("warning", ctx.Tr("ev_dns"))
 		}
 		return
 	}
@@ -143,13 +149,13 @@ func checkNetworkHealth(ctx *AppContext, bot BotAPI, runCtx context.Context) {
 	ctx.Monitor.Mu.Unlock()
 
 	if shouldAlert {
-		msg := fmt.Sprintf(ctx.Tr("net_down"), strings.Join(reasons, "\n- "))
+		msg := fmt.Sprintf(ctx.Tr("net_down"), "- "+escapeMarkdown(strings.Join(reasons, "\n- ")))
 		m := tgbotapi.NewMessage(cfg.AllowedUserID, msg)
 		m.ParseMode = "Markdown"
 		if !ctx.IsQuietHours() {
 			safeSend(bot, m)
 		}
-		ctx.State.AddEvent("critical", "Network unreachable")
+		ctx.State.AddEvent("critical", ctx.Tr("ev_net_down"))
 	}
 
 	if shouldForceReboot {

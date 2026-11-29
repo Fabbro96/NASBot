@@ -121,7 +121,7 @@ func getSettingsMenuText(ctx *AppContext) (string, tgbotapi.InlineKeyboardMarkup
 			timesCount := fmt.Sprintf(ctx.Tr("report_times_count"), len(repTimes))
 			reportText = fmt.Sprintf("%s (%s)", formatDaysList(ctx, repDays), timesCount)
 		} else {
-			reportText = fmt.Sprintf(ctx.Tr("report_enabled_fmt"), repInterval, len(repTimes))
+			reportText = reportIntervalText(ctx, repInterval) + " · " + fmt.Sprintf(ctx.Tr("report_times_count"), len(repTimes))
 		}
 	}
 
@@ -155,24 +155,36 @@ func getSettingsMenuText(ctx *AppContext) (string, tgbotapi.InlineKeyboardMarkup
 	kb := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData("🌐 "+ctx.Tr("settings_lang"), "settings_change_lang"),
-		),
-		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData("📨 "+ctx.Tr("settings_reports"), "settings_change_reports"),
 		),
 		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData("🌙 "+ctx.Tr("settings_quiet"), "settings_change_quiet"),
-		),
-		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData("🧹 "+ctx.Tr("settings_prune"), "settings_change_prune"),
 		),
 		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData("⚠️ "+ctx.Tr("settings_thresholds"), "settings_change_thresholds"),
-		),
-		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData("📦 "+ctx.Tr("settings_backup"), "settings_change_backup"),
 		),
 	)
 	return text, kb
+}
+
+func reportIntervalText(ctx *AppContext, days int) string {
+	if days == 1 {
+		return ctx.Tr("every_day")
+	}
+	return fmt.Sprintf(ctx.Tr("report_interval_btn"), days)
+}
+
+// thresholdLabel names a threshold resource on screen.
+func thresholdLabel(ctx *AppContext, resource string) string {
+	if ref, ok := strings.CutPrefix(resource, "disk:"); ok {
+		return escapeMarkdown(resolveCallbackRef(ref))
+	}
+	if resource == "temp" {
+		return ctx.Tr("temperature")
+	}
+	return strings.ToUpper(resource)
 }
 
 func formatDaysList(ctx *AppContext, days []int) string {
@@ -196,11 +208,11 @@ func getReportSettingsText(ctx *AppContext) (string, tgbotapi.InlineKeyboardMark
 		if len(days) > 0 {
 			text += "\n" + fmt.Sprintf(ctx.Tr("report_days_fmt"), formatDaysList(ctx, days), len(times))
 		} else {
-			text += "\n" + fmt.Sprintf(ctx.Tr("report_freq_fmt"), interval)
+			text += "\n" + reportIntervalText(ctx, interval)
 		}
 		desc := getNextReportDescription(ctx)
 		if desc != "" {
-			text += fmt.Sprintf("\n⏱ %s", desc)
+			text += "\n" + strings.TrimSpace(desc)
 		}
 	}
 
@@ -232,7 +244,7 @@ func getReportSettingsText(ctx *AppContext) (string, tgbotapi.InlineKeyboardMark
 			// Interval Mode controls
 			rows = append(rows, tgbotapi.NewInlineKeyboardRow(
 				tgbotapi.NewInlineKeyboardButtonData("➖", "report_interval_dec"),
-				tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf(ctx.Tr("report_interval_btn"), interval), "noop"),
+				tgbotapi.NewInlineKeyboardButtonData(reportIntervalText(ctx, interval), "noop"),
 				tgbotapi.NewInlineKeyboardButtonData("➕", "report_interval_inc"),
 			))
 		} else {
@@ -309,13 +321,13 @@ func getThresholdsMenuText(ctx *AppContext) (string, tgbotapi.InlineKeyboardMark
 
 	rows := [][]tgbotapi.InlineKeyboardButton{
 		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf("🌡 CPU: %.0f%% / %.0f%%", cpuW, cpuC), "thresh_edit_cpu"),
+			tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf("🧠 CPU: %.0f%% / %.0f%%", cpuW, cpuC), "thresh_edit_cpu"),
 		),
 		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf("🧠 RAM: %.0f%% / %.0f%%", ramW, ramC), "thresh_edit_ram"),
+			tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf("💾 RAM: %.0f%% / %.0f%%", ramW, ramC), "thresh_edit_ram"),
 		),
 		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf("💾 Disk SSD: %.0f%% / %.0f%%", ssdW, ssdC), "thresh_edit_ssd"),
+			tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf("💿 SSD: %.0f%% / %.0f%%", ssdW, ssdC), "thresh_edit_ssd"),
 		),
 	}
 
@@ -345,7 +357,7 @@ func getThresholdsMenuText(ctx *AppContext) (string, tgbotapi.InlineKeyboardMark
 
 	for _, mount := range mounts {
 		diskCfg := diskMap[mount]
-		btnText := fmt.Sprintf("🗄 Disk %s: %.0f%% / %.0f%%", mount, diskCfg.WarningThreshold, diskCfg.CriticalThreshold)
+		btnText := fmt.Sprintf("🗄 %s: %.0f%% / %.0f%%", mount, diskCfg.WarningThreshold, diskCfg.CriticalThreshold)
 		cbData := "thresh_edit_disk:" + callbackRefFor(mount)
 		if !callbackDataFits(cbData) {
 			// Refuse instead of truncating: a cut payload would address a
@@ -359,7 +371,7 @@ func getThresholdsMenuText(ctx *AppContext) (string, tgbotapi.InlineKeyboardMark
 	}
 
 	rows = append(rows, tgbotapi.NewInlineKeyboardRow(
-		tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf("🔥 Temp: %.0f°C / %.0f°C", tempW, tempC), "thresh_edit_temp"),
+		tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf("🌡 %s: %.0f°C / %.0f°C", ctx.Tr("temperature"), tempW, tempC), "thresh_edit_temp"),
 	))
 
 	rows = append(rows, tgbotapi.NewInlineKeyboardRow(
@@ -370,7 +382,7 @@ func getThresholdsMenuText(ctx *AppContext) (string, tgbotapi.InlineKeyboardMark
 }
 
 func getThresholdResourceText(ctx *AppContext, resource string) (string, tgbotapi.InlineKeyboardMarkup) {
-	text := fmt.Sprintf(ctx.Tr("thresh_edit_title"), strings.ToUpper(resource))
+	text := fmt.Sprintf(ctx.Tr("thresh_edit_title"), thresholdLabel(ctx, resource))
 
 	cfg := ctx.Cfg()
 	var w, c float64
@@ -385,6 +397,8 @@ func getThresholdResourceText(ctx *AppContext, resource string) (string, tgbotap
 		}
 		w, c = diskCfg.WarningThreshold, diskCfg.CriticalThreshold
 		unit = "%"
+		// Every button below carries the token, never the path.
+		resource = "disk:" + callbackRefFor(mount)
 	} else {
 		switch resource {
 		case "cpu":
@@ -421,17 +435,17 @@ func getThresholdResourceText(ctx *AppContext, resource string) (string, tgbotap
 
 	rows := [][]tgbotapi.InlineKeyboardButton{
 		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("➖ Warning", warningDec),
-			tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf("%.0f%s", w, unit), "noop"),
-			tgbotapi.NewInlineKeyboardButtonData("➕ Warning", warningInc),
+			tgbotapi.NewInlineKeyboardButtonData("➖", warningDec),
+			tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf("⚠️ %s %.0f%s", ctx.Tr("level_warning"), w, unit), "noop"),
+			tgbotapi.NewInlineKeyboardButtonData("➕", warningInc),
 		),
 		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("thresh_custom_btn"), warningCustom),
 		),
 		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("➖ Critical", criticalDec),
-			tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf("%.0f%s", c, unit), "noop"),
-			tgbotapi.NewInlineKeyboardButtonData("➕ Critical", criticalInc),
+			tgbotapi.NewInlineKeyboardButtonData("➖", criticalDec),
+			tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf("🚨 %s %.0f%s", ctx.Tr("level_critical"), c, unit), "noop"),
+			tgbotapi.NewInlineKeyboardButtonData("➕", criticalInc),
 		),
 		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("thresh_custom_btn"), criticalCustom),
@@ -468,6 +482,9 @@ func getQuietHoursSettingsText(ctx *AppContext) (string, tgbotapi.InlineKeyboard
 			tgbotapi.NewInlineKeyboardButtonData(toggleText, toggleData),
 		),
 		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("quiet_btn_edit"), "quiet_set_hours"),
+		),
+		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("back"), "back_settings"),
 		),
 	)
@@ -494,7 +511,12 @@ func getDockerPruneSettingsText(ctx *AppContext) (string, tgbotapi.InlineKeyboar
 	}
 	rows := [][]tgbotapi.InlineKeyboardButton{{tgbotapi.NewInlineKeyboardButtonData(toggleText, toggleData)}}
 	if enabled {
-		rows = append(rows, []tgbotapi.InlineKeyboardButton{tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("schedule"), "prune_change_schedule")})
+		rows = append(rows, []tgbotapi.InlineKeyboardButton{tgbotapi.NewInlineKeyboardButtonData("📅 "+ctx.Tr("schedule"), "prune_change_schedule")})
+		rows = append(rows, tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData("➖", "prune_hour_dec"),
+			tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf("🕓 %02d:00", hour), "noop"),
+			tgbotapi.NewInlineKeyboardButtonData("➕", "prune_hour_inc"),
+		))
 	}
 	rows = append(rows, []tgbotapi.InlineKeyboardButton{tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("back"), "back_settings")})
 	kb := tgbotapi.NewInlineKeyboardMarkup(rows...)

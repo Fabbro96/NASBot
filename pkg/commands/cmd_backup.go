@@ -46,8 +46,7 @@ func (c *BackupCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Message, 
 		if targetID != conf.AllowedUserID {
 			// The archive holds bot_token and gemini_api_key: a destination other
 			// than the authorised user needs an explicit, per-invocation ack.
-			sendMarkdown(bot, chatID, trf(ctx.Tr, "backup_other_target_refused",
-				targetID, conf.AllowedUserID))
+			sendMarkdown(bot, chatID, trf(ctx.Tr, "backup_other_target_refused", targetID))
 			return
 		}
 	case backupConfirmArg:
@@ -60,7 +59,7 @@ func (c *BackupCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Message, 
 
 	sendMarkdown(bot, chatID, ctx.Tr("backup_creating"))
 
-	zipPath, err := createBackupArchive(backupSourceFiles(), backupPrimaryFile)
+	zipPath, err := createBackupArchive(backupSourceFiles(), backupConfigPath())
 	if err != nil {
 		sendMarkdown(bot, chatID, trf(ctx.Tr, "backup_create_err", sanitizeErr(err)))
 		return
@@ -80,15 +79,29 @@ func (c *BackupCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Message, 
 	}
 }
 
+// backupConfigPath is the configuration file the bot is running on.
+func backupConfigPath() string {
+	if p := strings.TrimSpace(os.Getenv("NASBOT_CONFIG")); p != "" {
+		return p
+	}
+	return backupPrimaryFile
+}
+
 // backupSourceFiles lists the files to archive, primary first.
 func backupSourceFiles() []string {
-	return []string{
-		backupPrimaryFile,
+	files := []string{backupConfigPath()}
+	// The same overrides the bot itself honours.
+	for _, env := range []string{"NASBOT_STATE_FILE", "NASBOT_LOG_FILE"} {
+		if p := os.Getenv(env); p != "" {
+			files = append(files, p)
+		}
+	}
+	return append(files,
 		"var/nasbot_state.json",
 		"nasbot_state.json",
 		"var/nasbot.log",
 		"nasbot.log",
-	}
+	)
 }
 
 // createBackupArchive writes a fresh archive in the temp dir and returns its

@@ -45,6 +45,7 @@ type RuntimeDeps struct {
 	SendLanguageSelection        func(ctx *AppContext, bot BotAPI, chatID int64)
 	SendSettingsMenu             func(ctx *AppContext, bot BotAPI, chatID int64)
 	CallGeminiWithFallback       func(ctx *AppContext, prompt string, onModelChange func(string)) (string, error)
+	GeminiModel                  func(ctx *AppContext) string
 	GetTrendSummary              func(ctx *AppContext) (cpuGraph, ramGraph string)
 	GetCachedContainerList       func(ctx *AppContext) []ContainerInfo
 	ReadCPUTemp                  func() float64
@@ -73,6 +74,14 @@ func getDiskInfoText(ctx *AppContext) string {
 		return "disk info unavailable"
 	}
 	return runtimeDeps.GetDiskInfoText(ctx)
+}
+
+// geminiModel is the first model of the Gemini chain, shown while it runs.
+func geminiModel(ctx *AppContext) string {
+	if runtimeDeps.GeminiModel == nil {
+		return "Gemini"
+	}
+	return runtimeDeps.GeminiModel(ctx)
 }
 
 func BindRuntime(deps RuntimeDeps) {

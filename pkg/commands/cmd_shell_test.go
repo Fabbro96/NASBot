@@ -629,7 +629,7 @@ func TestCommandOutputReportsAFailureWithNoOutput(t *testing.T) {
 	if !strings.Contains(got, "command not found") {
 		t.Errorf("commandOutput = %q, the error must reach the user", got)
 	}
-	if !strings.HasPrefix(got, "❌ Error: ") {
+	if !strings.HasPrefix(got, "❌ ") {
 		t.Errorf("commandOutput = %q", got)
 	}
 

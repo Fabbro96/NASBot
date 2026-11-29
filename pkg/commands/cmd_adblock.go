@@ -15,8 +15,8 @@ func (c *AdBlockCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Message,
 
 	text := ctx.Tr("adblock_menu_title")
 
-	btnPause5 := tgbotapi.NewInlineKeyboardButtonData("⏸ "+ctx.Tr("adblock_pause_5m"), "adblock_pause_5m")
-	btnResume := tgbotapi.NewInlineKeyboardButtonData("▶️ "+ctx.Tr("adblock_resume"), "adblock_resume")
+	btnPause5 := tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("adblock_pause_5m"), "adblock_pause_5m")
+	btnResume := tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("adblock_resume"), "adblock_resume")
 
 	keyboard := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(btnPause5, btnResume),

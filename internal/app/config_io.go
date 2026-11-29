@@ -2,11 +2,13 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // readConfigFile reads and parses the config file, falling back to the .bak copy
@@ -152,9 +154,35 @@ func writeFileAtomic(path string, data []byte, mode fs.FileMode) error {
 	tmp = nil
 
 	if err := os.Rename(tmpPath, path); err != nil {
-		return err
+		defer os.Remove(tmpPath)
+		// A single bind-mounted file (the Compose install mounts config.json)
+		// is a mount point: it cannot be renamed over, only rewritten. The .bak
+		// written before covers an interrupted write.
+		if !errors.Is(err, syscall.EBUSY) && !errors.Is(err, syscall.EXDEV) {
+			return err
+		}
+		if err := rewriteInPlace(path, data); err != nil {
+			return err
+		}
 	}
 	return os.Chmod(path, mode)
+}
+
+// rewriteInPlace replaces the content of an existing file and syncs it.
+func rewriteInPlace(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, configFileMode)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // mergeUnknownKeys copies the keys of src that dest does not declare into dest,

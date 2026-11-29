@@ -776,8 +776,8 @@ func (w *FSWatchdog) sendDeepScanReport(ctx *AppContext, bot BotAPI, result *Dee
 	var b strings.Builder
 
 	b.WriteString(ctx.Tr("fswd_deepscan_title"))
-	b.WriteString(fmt.Sprintf("⏱ Scan time: `%v`\n", result.Duration.Round(time.Millisecond)))
-	b.WriteString(fmt.Sprintf("📁 Total scanned: `%s`\n\n", format.FormatBytes(uint64(result.TotalScanned))))
+	b.WriteString(fmt.Sprintf(ctx.Tr("fswd_scan_time"), result.Duration.Round(time.Millisecond)))
+	b.WriteString(fmt.Sprintf(ctx.Tr("fswd_total_scanned"), format.FormatBytes(uint64(result.TotalScanned))))
 
 	// Top directories
 	if len(result.DirUsages) > 0 {
@@ -788,7 +788,7 @@ func (w *FSWatchdog) sendDeepScanReport(ctx *AppContext, bot BotAPI, result *Dee
 			}
 			b.WriteString(fmt.Sprintf("`%s` %s\n",
 				format.FormatBytes(uint64(dir.Size)),
-				truncatePath(dir.Path, 35)))
+				escapeMarkdown(truncatePath(dir.Path, 35))))
 		}
 		b.WriteString("\n")
 	}
@@ -802,7 +802,7 @@ func (w *FSWatchdog) sendDeepScanReport(ctx *AppContext, bot BotAPI, result *Dee
 			}
 			b.WriteString(fmt.Sprintf("`%s` %s\n",
 				format.FormatBytes(uint64(file.Size)),
-				truncatePath(file.Path, 35)))
+				escapeMarkdown(truncatePath(file.Path, 35))))
 		}
 	}
 
@@ -810,7 +810,7 @@ func (w *FSWatchdog) sendDeepScanReport(ctx *AppContext, bot BotAPI, result *Dee
 	// carries the exact count, not a sample of it.
 	skipped := result.SkippedPaths + len(result.Errors)
 	if skipped > 0 {
-		b.WriteString(fmt.Sprintf("\n_⚠️ %d paths skipped due to errors_", skipped))
+		b.WriteString(fmt.Sprintf(ctx.Tr("fswd_skipped"), skipped))
 	}
 
 	notifyWatchdog(ctx, bot, "deep-scan-report", b.String())
@@ -888,33 +888,38 @@ func GetDiskInfoText(ctx *AppContext) string {
 			continue
 		}
 
+		// The thresholds the alerts use, so the icon never disagrees with them.
+		warn, crit := 85.0, 90.0
+		if c := ctx.Cfg().FSWatchdog; c.WarningThreshold > 0 && c.CriticalThreshold > 0 {
+			warn, crit = c.WarningThreshold, c.CriticalThreshold
+		}
 		icon := "✅"
-		if result.UsedPercent >= 90 {
+		if result.UsedPercent >= crit {
 			icon = "🚨"
-		} else if result.UsedPercent >= 80 {
+		} else if result.UsedPercent >= warn {
 			icon = "⚠️"
 		}
 
 		b.WriteString(fmt.Sprintf("%s `%s`\n", icon, path))
 		// AvailBytes, non FreeBytes: è il numero su cui scattano le soglie,
 		// e con blocchi riservati i due non quadravano.
-		b.WriteString(fmt.Sprintf("   Used: `%.1f%%` · Free: `%s`\n",
+		b.WriteString(fmt.Sprintf(ctx.Tr("diskinfo_usage"),
 			result.UsedPercent,
 			format.FormatBytes(result.AvailBytes)))
 		inodePct := 0.0
 		if result.Inodes > 0 {
 			inodePct = float64(result.FreeInodes) / float64(result.Inodes) * 100
 		}
-		b.WriteString(fmt.Sprintf("   Inodes: `%.1f%%` free\n\n", inodePct))
+		b.WriteString(fmt.Sprintf(ctx.Tr("diskinfo_inodes"), inodePct))
 	}
 
 	w := GetFSWatchdog()
 	lastLight, lastDeep := w.lastCheckTimes()
 	if !lastLight.IsZero() {
-		b.WriteString(fmt.Sprintf("_Last check: %s_\n", lastLight.Format("15:04")))
+		b.WriteString(fmt.Sprintf(ctx.Tr("diskinfo_last_check"), lastLight.In(pruneLocation(ctx)).Format("15:04")))
 	}
 	if !lastDeep.IsZero() {
-		b.WriteString(fmt.Sprintf("_Last deep scan: %s_", lastDeep.Format("02/01 15:04")))
+		b.WriteString(fmt.Sprintf(ctx.Tr("diskinfo_last_scan"), lastDeep.In(pruneLocation(ctx)).Format("02/01 15:04")))
 	}
 
 	return b.String()

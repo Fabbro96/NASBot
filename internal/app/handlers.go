@@ -1,8 +1,10 @@
 package app
 
 import (
-	"fmt"
 	"log/slog"
+	"math"
+	"slices"
+	"strconv"
 	"strings"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -37,8 +39,8 @@ func handleMessage(bot BotAPI, msg *tgbotapi.Message) {
 	if action == "add_report_time" {
 		// The pending action is cleared only once the input is known good:
 		// clearing it first made a mistyped time throw away the whole flow.
-		var hour, minute int
-		if _, err := fmt.Sscanf(msg.Text, "%d:%d", &hour, &minute); err != nil {
+		hour, minute, ok := parseClock(msg.Text)
+		if !ok {
 			safeSend(bot, tgbotapi.NewMessage(msg.Chat.ID, app.Tr("err_invalid_time_fmt")))
 			return
 		}
@@ -49,7 +51,10 @@ func handleMessage(bot BotAPI, msg *tgbotapi.Message) {
 		}
 
 		app.Bot.ClearPendingAction()
-		app.Settings.AddReportTime(TimePoint{Hour: hour, Minute: minute})
+		tp := TimePoint{Hour: hour, Minute: minute}
+		if _, _, times := app.Settings.GetReportsSettings(); !slices.Contains(times, tp) {
+			app.Settings.AddReportTime(tp)
+		}
 		saveState(app)
 
 		safeSend(bot, tgbotapi.NewMessage(msg.Chat.ID, app.Tr("time_added_success")))
@@ -60,10 +65,28 @@ func handleMessage(bot BotAPI, msg *tgbotapi.Message) {
 		return
 	}
 
+	if action == "set_quiet_hours" {
+		from, to, found := strings.Cut(strings.ReplaceAll(msg.Text, "–", "-"), "-")
+		sh, sm, ok1 := parseClock(from)
+		eh, em, ok2 := parseClock(to)
+		if !found || !ok1 || !ok2 || sh > 23 || eh > 23 || sm > 59 || em > 59 || (sh == eh && sm == em) {
+			safeSend(bot, newMarkdownMessage(msg.Chat.ID, app.Tr("quiet_invalid")))
+			return
+		}
+		app.Bot.ClearPendingAction()
+		app.Settings.SetQuietHours(QuietSettings{Enabled: true, Start: TimePoint{Hour: sh, Minute: sm}, End: TimePoint{Hour: eh, Minute: em}})
+		saveState(app)
+		text, kb := getQuietHoursSettingsText(app)
+		reply := newMarkdownMessage(msg.Chat.ID, text)
+		reply.ReplyMarkup = kb
+		safeSend(bot, reply)
+		return
+	}
+
 	if action == "set_backup_uid" {
-		var uid int64
-		if _, err := fmt.Sscanf(strings.TrimSpace(msg.Text), "%d", &uid); err != nil {
-			safeSend(bot, tgbotapi.NewMessage(msg.Chat.ID, app.Tr("err_invalid_uid_fmt")))
+		uid, err := strconv.ParseInt(strings.TrimSpace(msg.Text), 10, 64)
+		if err != nil || uid < 0 {
+			safeSend(bot, newMarkdownMessage(msg.Chat.ID, app.Tr("err_invalid_uid_fmt")))
 			return
 		}
 
@@ -89,8 +112,11 @@ func handleMessage(bot BotAPI, msg *tgbotapi.Message) {
 	}
 
 	if strings.HasPrefix(action, "thresh_custom_") {
-		var val float64
-		if _, err := fmt.Sscanf(strings.TrimSpace(msg.Text), "%f", &val); err != nil || val < 0 || val > 100 {
+		// ParseFloat, not Sscanf: the whole text must be a number. NaN compares
+		// false with everything, so it has to be refused by name.
+		raw := strings.Replace(strings.TrimSuffix(strings.TrimSpace(msg.Text), "%"), ",", ".", 1)
+		val, err := strconv.ParseFloat(raw, 64)
+		if err != nil || math.IsNaN(val) || val < 0 || val > thresholdMax(strings.TrimPrefix(strings.TrimPrefix(action, "thresh_custom_w_"), "thresh_custom_c_")) {
 			safeSend(bot, tgbotapi.NewMessage(msg.Chat.ID, app.Tr("err_invalid_percent_val")))
 			return
 		}
@@ -101,7 +127,7 @@ func handleMessage(bot BotAPI, msg *tgbotapi.Message) {
 			// instead of leaving it armed for the next unrelated message.
 			app.Bot.ClearPendingAction()
 			slog.Warn("Dropping unparsable pending action", "action", truncate(action, 96))
-			safeSend(bot, tgbotapi.NewMessage(msg.Chat.ID, app.Tr("session_expired")))
+			safeSend(bot, newMarkdownMessage(msg.Chat.ID, app.Tr("session_expired")))
 			return
 		}
 		canonical, mount, ok := resolveThresholdResource(app, res)
@@ -128,6 +154,18 @@ func handleMessage(bot BotAPI, msg *tgbotapi.Message) {
 		safeSend(bot, msgSettings)
 		return
 	}
+}
+
+// parseClock reads "H:MM". The caller checks the range, so it can tell a
+// malformed time from an impossible one.
+func parseClock(s string) (hour, minute int, ok bool) {
+	h, m, found := strings.Cut(strings.TrimSpace(s), ":")
+	hh, errH := strconv.ParseUint(h, 10, 16)
+	mm, errM := strconv.ParseUint(m, 10, 16)
+	if !found || errH != nil || errM != nil {
+		return 0, 0, false
+	}
+	return int(hh), int(mm), true
 }
 
 func handleCallback(bot BotAPI, query *tgbotapi.CallbackQuery) {

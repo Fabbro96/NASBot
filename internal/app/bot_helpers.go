@@ -34,9 +34,9 @@ func handleSpeedtest(ctx *AppContext, bot BotAPI, chatID int64) {
 	var resultText string
 	if err != nil {
 		if c.Err() == context.DeadlineExceeded {
-			resultText = "⏱ Speed test timed out"
+			resultText = ctx.Tr("speedtest_timeout")
 		} else {
-			resultText = fmt.Sprintf("❌ Speed test failed:\n`%s`", sanitizeErr(err))
+			resultText = fmt.Sprintf(ctx.Tr("speedtest_failed"), codeText(sanitizeErr(err).Error()))
 		}
 	} else {
 		lines := strings.Split(strings.TrimSpace(string(output)), "\n")
@@ -51,11 +51,7 @@ func handleSpeedtest(ctx *AppContext, bot BotAPI, chatID int64) {
 			}
 		}
 
-		resultText = fmt.Sprintf("🚀 *Speed Test Results*\n\n"+
-			"📡 Ping: `%s`\n"+
-			"⬇️ Download: `%s`\n"+
-			"⬆️ Upload: `%s`",
-			ping, download, upload)
+		resultText = fmt.Sprintf(ctx.Tr("speedtest_result"), ping, download, upload)
 	}
 
 	// The placeholder message must exist before it can be edited: the check on
@@ -160,6 +156,7 @@ func handlePowerConfirm(ctx *AppContext, bot BotAPI, chatID int64, msgID int, da
 		time.Sleep(1 * time.Second)
 		if err := executeSystemPowerCommand(cmd); err != nil {
 			slog.Error("Power command failed", "cmd", cmd, "err", err)
+			safeSend(bot, newMarkdownMessage(chatID, fmt.Sprintf(ctx.Tr("power_failed"), codeText(sanitizeErr(err).Error()))))
 		}
 	})
 }
@@ -182,6 +179,7 @@ func executeForcedReboot(ctx *AppContext, bot BotAPI, chatID int64, msgID int, r
 		slog.Warn("Executing reboot", "reason", reason)
 		if err := executeSystemPowerCommand("reboot"); err != nil {
 			slog.Error("Reboot command failed", "err", err)
+			safeSend(bot, newMarkdownMessage(chatID, fmt.Sprintf(ctx.Tr("power_failed"), codeText(sanitizeErr(err).Error()))))
 		}
 	})
 }
@@ -219,10 +217,12 @@ func sendWithKeyboard(ctx *AppContext, bot BotAPI, chatID int64, text string) {
 	if bot == nil {
 		return
 	}
-	kb := getMainKeyboard(ctx)
-	for _, chunk := range splitTextChunks(text, telegramMaxTextRunes) {
+	chunks := splitTextChunks(text, telegramMaxTextRunes)
+	for i, chunk := range chunks {
 		msg := newMarkdownMessage(chatID, chunk)
-		msg.ReplyMarkup = kb
+		if i == len(chunks)-1 {
+			msg.ReplyMarkup = getMainKeyboard(ctx)
+		}
 		safeSend(bot, msg)
 	}
 }
@@ -275,6 +275,8 @@ func getMainKeyboard(ctx *AppContext) tgbotapi.InlineKeyboardMarkup {
 			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("btn_top"), "show_top"),
 		),
 		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("btn_report"), "show_report"),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("btn_settings"), "back_settings"),
 			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("btn_power"), "show_power"),
 		),
 	)

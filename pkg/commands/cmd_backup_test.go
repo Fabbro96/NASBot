@@ -77,8 +77,8 @@ func TestBackupRefusesForeignTargetWithoutConfirmation(t *testing.T) {
 	if docs := probe.documents(); len(docs) != 0 {
 		t.Fatalf("the archive was sent to %v without an explicit confirmation", docs)
 	}
-	if !probe.said("Refused: only User ID 2 may change the backup destination, not 1") {
-		t.Errorf("expected the refusal to name both user IDs, got %v", probe.texts)
+	if !probe.said("another user: `2`") {
+		t.Errorf("expected the refusal to name the recipient, got %v", probe.texts)
 	}
 }
 

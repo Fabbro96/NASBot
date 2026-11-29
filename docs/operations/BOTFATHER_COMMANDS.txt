@@ -7,11 +7,12 @@ Copy and paste these commands into BotFather when configuring your bot:
 WHICH COMMANDS ACTUALLY NEED THIS FILE
 ---------------------------------------
 NASBot registers its own Telegram menu at every start (setMyCommands,
-internal/app/runtime_main.go) with these 20 commands:
+internal/app/runtime_main.go) with these commands:
 
   status, quick, docker, dstats, top, temp, net, logs, logsearch, report,
-  health, config, sysinfo, diskpred, settings, update, changelog, reboot,
-  shutdown, help
+  health, config, sysinfo, diskpred, diskinfo, processes, ask, speedtest,
+  backup, adblock, language, settings, update, changelog, ping, version,
+  reboot, shutdown, help
 
 Those never need this file: they are already in the chat menu.
 
@@ -47,24 +48,26 @@ update - ⬇️ Download and install latest update
 changelog - 📄 Show the latest release changelog
 reboot - 🔁 Reboot the NAS server
 shutdown - ⏹ Shutdown the system
+processes - 🔝 Interactive process manager (kill/terminate)
+speedtest - 🚀 Run speed test
+ping - 🏓 Check if bot is alive
+backup - 📦 Send a backup zip of configurations and databases
+version - 🏷 Show bot version
+adblock - 🛡 AdBlock control (Pi-hole/AdGuard)
+ask - 🤖 Ask the AI about recent logs
+language - 🌍 Change the bot language
 help - ❓ Show all available commands
 
 ===================================================================
 NOT IN THE MENU — ADD THESE (*) or type them
 ===================================================================
-processes (*) - 🔝 Interactive process manager (kill/terminate)
 container (*) - 📦 Manage specific container
 kill (*) - 💀 Force kill container
-speedtest (*) - 🚀 Run speed test
-ping (*) - 🏓 Check if bot is alive
-backup (*) - 📦 Send a backup zip of configurations and databases
-version (*) - 🏷 Show bot version
 forcereboot (*) - ⚡ Forced reboot (no confirm)
-adblock (*) - 🛡 AdBlock control (Pi-hole/AdGuard)
-ask (*) - 🤖 Ask the AI about recent logs
-agy (*) - 🧠 Execute Antigravity CLI (agy)
+agy (*) - 🧠 Run the Antigravity CLI (off by default)
 cmd (*) - 🧩 Run an allowlisted command (off by default)
 configjson (*) - 📄 Show full config.json (redacted)
+restartdocker (*) - 🐳 Restart Docker service
 configset (*) - 🛠 Update configuration via JSON patch
 
 ===================================================================
@@ -72,8 +75,7 @@ ARGUMENTS
 ===================================================================
 container <name>       kill <name>            logsearch <name> <keyword>
 ask <question>         agy <args>             cmd <binary> [args...]
-configset <json>       backup [user_id]
-logs [n]
+configset <json>       backup [confirm]
 
 ===================================================================
 NOTES

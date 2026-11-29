@@ -29,6 +29,6 @@ func addPowerLifecycleEvent(ctx *AppContext, action string, forced bool, source,
 	if forced {
 		forcedLabel = "yes"
 	}
-	msg := fmt.Sprintf("Power event: action=%s forced=%s source=%s cmd=\"%s\" reason=%s", action, forcedLabel, source, cmd, reason)
+	msg := fmt.Sprintf(ctx.Tr("ev_power"), action, forcedLabel, source, cmd, reason)
 	ctx.State.AddEvent("action", msg)
 }

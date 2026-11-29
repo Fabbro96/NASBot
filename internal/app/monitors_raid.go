@@ -63,11 +63,11 @@ func checkRaidHealth(ctx *AppContext, bot BotAPI) {
 	ctx.Monitor.Mu.Unlock()
 
 	if shouldAlert {
-		msg := fmt.Sprintf(ctx.Tr("raid_alert"), strings.Join(issues, "\n"))
+		msg := fmt.Sprintf(ctx.Tr("raid_alert"), "```\n"+codeText(format.Truncate(strings.Join(issues, "\n"), 3000))+"\n```")
 		m := tgbotapi.NewMessage(cfg.AllowedUserID, msg)
 		m.ParseMode = "Markdown"
 		safeSend(bot, m)
-		ctx.State.AddEvent("critical", "RAID issue detected")
+		ctx.State.AddEvent("critical", ctx.Tr("ev_raid"))
 	}
 }
 

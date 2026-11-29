@@ -77,16 +77,16 @@ func checkContainerStates(ctx *AppContext, bot BotAPI) {
 			if ch.recovered {
 				downtimeText = fmt.Sprintf(ctx.Tr("container_downtime_fmt"),
 					format.FormatDuration(ch.downtime))
-				event = fmt.Sprintf("🟢 Container recovered: %s (down for %s)",
+				event = fmt.Sprintf(ctx.Tr("ev_container_recovered"),
 					ch.name, format.FormatDuration(ch.downtime))
 			} else {
-				event = fmt.Sprintf("🟢 Container started: %s", ch.name)
+				event = fmt.Sprintf(ctx.Tr("ev_container_started"), ch.name)
 			}
 			text = fmt.Sprintf(ctx.Tr("container_up_alert"), ch.name, downtimeText)
 		} else {
 			level = "warning"
 			text = fmt.Sprintf(ctx.Tr("container_down_alert"), ch.name)
-			event = fmt.Sprintf("🔴 Container stopped: %s", ch.name)
+			event = fmt.Sprintf(ctx.Tr("ev_container_stopped"), ch.name)
 		}
 
 		ctx.State.AddEvent(level, event)
@@ -232,13 +232,13 @@ func handleCriticalRAM(ctx *AppContext, bot BotAPI, s Stats) {
 			// The threshold is appended rather than passed as an argument: the
 			// two alert templates are already translated in six languages and
 			// adding a verb to them is the i18n lane's job, not this one.
-			msgText = fmt.Sprintf(ctx.Tr("docker_autorestart_fail"), s.RAM, target.name, sanitizeErr(err)) +
-				fmt.Sprintf("\n_Container threshold: >%.0f%% of its own memory_", threshold)
-			ctx.State.AddEvent("critical", fmt.Sprintf("Auto-restart failed: %s (%v, container threshold >%.0f%%)", target.name, err, threshold))
+			msgText = fmt.Sprintf(ctx.Tr("docker_autorestart_fail"), s.RAM, target.name, codeText(sanitizeErr(err).Error())) +
+				fmt.Sprintf(ctx.Tr("autorestart_threshold"), threshold)
+			ctx.State.AddEvent("critical", fmt.Sprintf(ctx.Tr("ev_autorestart_failed"), target.name, err, threshold))
 		} else {
 			msgText = fmt.Sprintf(ctx.Tr("docker_autorestart_done"), s.RAM, target.name, target.memPct) +
-				fmt.Sprintf("\n_Container threshold: >%.0f%% of its own memory_", threshold)
-			ctx.State.AddEvent("action", fmt.Sprintf("Auto-restart: %s (RAM %.1f%%, container threshold >%.0f%%)", target.name, s.RAM, threshold))
+				fmt.Sprintf(ctx.Tr("autorestart_threshold"), threshold)
+			ctx.State.AddEvent("action", fmt.Sprintf(ctx.Tr("ev_autorestart"), target.name, s.RAM, threshold))
 		}
 
 		if !ctx.IsQuietHours() {

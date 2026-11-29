@@ -48,6 +48,7 @@ type RuntimeState struct {
 	ResourceStress      map[string]*StressTracker
 	DockerFailure       time.Time
 	LastReport          time.Time
+	LastRunVersion      string
 	LastReleaseNotified string
 	ReportEvents        []ReportEvent
 	DiskHistory         []DiskUsagePoint
