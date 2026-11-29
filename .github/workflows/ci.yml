@@ -8,7 +8,7 @@ on:
       - "**/*.md"
       - ".github/rulesets/**"
   # No paths-ignore here. main-protection.json requires five checks
-  # (Secret Scan, Build & Test 1.23.x/1.27.x, Dependency Review,
+  # (Secret Scan, Build & Test minimum/latest Go, Dependency Review,
   # CodeQL Analysis (go)) with strict_required_status_checks_policy. If a docs
   # only PR skips this workflow, none of those contexts is ever reported and
   # the PR stays "Expected - Waiting for status to be reported" forever.
@@ -62,7 +62,7 @@ jobs:
           scripts/shellcheck_all.sh
 
   build-test:
-    name: Build & Test (Go ${{ matrix.go-version }})
+    name: Build & Test (${{ matrix.toolchain }} Go)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -77,7 +77,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go-version: ["1.23.x", "1.27.x"]
+        # The check names say what they test, not a version: the branch ruleset
+        # requires them by name, and a name with a version in it blocks every
+        # pull request the day the version changes. "minimum" is whatever go.mod
+        # declares, "latest" is the current stable Go.
+        include:
+          - toolchain: minimum
+            go-version-file: go.mod
+          - toolchain: latest
+            go-version: stable
 
     steps:
       - name: Checkout
@@ -87,6 +95,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.go-version }}
+          go-version-file: ${{ matrix.go-version-file }}
           cache: true
 
       - name: Download modules
@@ -107,20 +116,20 @@ jobs:
       # total is below NASBOT_MIN_COVERAGE. Re-running would execute the whole
       # suite twice and could enforce two different numbers.
       - name: Coverage report (primary toolchain)
-        if: matrix.go-version == '1.23.x'
+        if: matrix.toolchain == 'minimum'
         run: |
           test -f coverage.out
           go tool cover -func=coverage.out | tail -1
 
       - name: Upload coverage artifact
-        if: matrix.go-version == '1.23.x'
+        if: matrix.toolchain == 'minimum'
         uses: actions/upload-artifact@v7
         with:
           name: go-coverage
           path: coverage.out
 
       - name: Upload build artifacts
-        if: matrix.go-version == '1.23.x'
+        if: matrix.toolchain == 'minimum'
         uses: actions/upload-artifact@v7
         with:
           name: nasbot-binaries

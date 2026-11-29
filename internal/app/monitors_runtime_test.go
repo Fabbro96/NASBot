@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shirou/gopsutil/v3/disk"
+	"github.com/shirou/gopsutil/v4/disk"
 )
 
 func TestGuardedDiskUsageDoesNotBlockOnStuckMount(t *testing.T) {

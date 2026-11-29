@@ -12,7 +12,7 @@ import (
 	"nasbot/pkg/model"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
-	"github.com/shirou/gopsutil/v3/disk"
+	"github.com/shirou/gopsutil/v4/disk"
 )
 
 // Cooldown duration for repeated disk mount/remove/reconnect alerts
