@@ -90,7 +90,8 @@ const (
 func SanitizeLog(text string) string {
 	lines := strings.Split(text, "\n")
 	inPEM := false
-	pending := false  // the next non-blank line is a value
+	pending := false // the next non-blank line is a value
+	blockPrefixed := false
 	blockIndent := -1 // lines indented deeper than this belong to a value
 
 	for i, raw := range lines {
@@ -113,7 +114,8 @@ func SanitizeLog(text string) string {
 		wasPEM := inPEM
 		inPEM = begin > end || (wasPEM && end < 0)
 
-		body := line[len(logPrefix.FindString(line)):]
+		prefix := logPrefix.FindString(line)
+		body, prefixed := line[len(prefix):], prefix != ""
 		if body == "" {
 			// Only a prefix: no value yet, so a pending one stays pending. What
 			// looks like a prefix may still be the value itself.
@@ -129,7 +131,13 @@ func SanitizeLog(text string) string {
 		// YAML allows the items of a list at the indentation of their key.
 		item := body[indent:] == "-" || strings.HasPrefix(body[indent:], "- ")
 
-		inBlock := blockIndent >= 0 && (indent > blockIndent || (indent == blockIndent && item))
+		// Indentations behind a prefix and without one have nothing in common: then
+		// anything indented at all counts as the value.
+		limit := blockIndent
+		if prefixed != blockPrefixed {
+			limit = min(limit, 0)
+		}
+		inBlock := blockIndent >= 0 && (indent > limit || (indent == limit && item))
 		whole := wasPEM || pending || inBlock
 		if !whole {
 			blockIndent = -1
@@ -137,7 +145,7 @@ func SanitizeLog(text string) string {
 		pending = opensValue
 		// Only a header opens a block, so a value line must not raise the bar.
 		if opensValue && (blockIndent < 0 || indent < blockIndent) {
-			blockIndent = indent
+			blockIndent, blockPrefixed = indent, prefixed
 		}
 
 		if whole {
