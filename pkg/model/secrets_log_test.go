@@ -3,6 +3,7 @@ package model
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSanitizeLogMasksCredentials(t *testing.T) {
@@ -50,6 +51,12 @@ func TestSanitizeLogMasksCredentials(t *testing.T) {
 		"https://user:p/" + body + "@host/path",
 		"https://" + body + "@github.com/o/r.git",
 		"secretKey=" + body,
+		"password:\n  " + body,
+		"password:\r\n" + body,
+		"password: |\n  " + body,
+		"token =\n\n" + body,
+		"Bearer\n" + body,
+		"password:\ntoken:\n" + body,
 		`{"accessKey":"` + body + `"}`,
 		"privateKey: " + body,
 		"authkey=" + body,
@@ -78,5 +85,15 @@ func TestSanitizeLogMasksCredentials(t *testing.T) {
 		if got := SanitizeLog(line); got != line {
 			t.Errorf("altered %q -> %q", line, got)
 		}
+	}
+}
+
+// A log full of keys must not make the masking quadratic in practice.
+func TestSanitizeLogIsFastOnLargeInput(t *testing.T) {
+	text := strings.Repeat("level=info token: abc password=xyz some ordinary text here\n", 4000)
+	start := time.Now()
+	SanitizeLog(text)
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("took %v", d)
 	}
 }

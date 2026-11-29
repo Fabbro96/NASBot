@@ -11,6 +11,11 @@ section per tag, in reverse chronological order. The date is the tag's creation 
 > release <tag>` only requires a section for the tag being released, so those releases are
 > unaffected — but new tags must follow this format.
 
+## v1.9.3 - 2026-11-29
+
+### Security
+- Log masking also covers a value on the line after its key.
+
 ## v1.9.2 - 2026-11-29
 
 ### Security
