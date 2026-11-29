@@ -143,9 +143,16 @@ func SanitizeLog(text string) string {
 			blockIndent = -1
 		}
 		pending = opensValue
-		// Only a header opens a block, so a value line must not raise the bar.
-		if opensValue && (blockIndent < 0 || indent < blockIndent) {
-			blockIndent, blockPrefixed = indent, prefixed
+		// Only a header opens a block, so a value line must not raise the bar. A
+		// header of the other kind inside a block leaves nothing to compare with.
+		if opensValue {
+			switch {
+			case blockIndent >= 0 && prefixed != blockPrefixed:
+				blockIndent = 0
+			case blockIndent < 0 || indent < blockIndent:
+				blockIndent = indent
+			}
+			blockPrefixed = prefixed
 		}
 
 		if whole {
