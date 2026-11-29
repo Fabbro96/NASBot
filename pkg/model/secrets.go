@@ -37,21 +37,40 @@ func SanitizeSecrets(text string) string {
 	})
 }
 
-// secretInLog matches the credentials that show up in system and container logs,
-// beyond the URL forms above: authorization headers, bare bot tokens, Google API
-// keys and key=value or "key": "value" pairs.
-var secretInLog = regexp.MustCompile(
-	`(?i)((?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:(?:bearer|basic|token)\s+)?)[^\s"',;]+` +
-		`|(\bbearer\s+)[a-z0-9._~+/=-]{8,}` +
-		`|\b\d{6,12}:[a-z0-9_-]{30,}` +
-		`|\bAIza[a-z0-9_-]{30,}` +
-		`|((?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s"',;&]+)`)
+// secretLogRules run in order, each on the output of the previous one.
+//
+// After a sensitive key everything up to the end of the line is masked. Finding
+// where the value ends means agreeing with the quoting and escaping of whatever
+// wrote the line, and every disagreement is a leak; the rest of that line is a
+// cheap price, the text is only a diagnostic aid.
+var secretLogRules = []struct {
+	re   *regexp.Regexp
+	with string
+}{
+	// Values recognisable on their own, first: the rules below may consume the
+	// context that marks them.
+	{regexp.MustCompile(`(?i)\b(bearer|basic)\s+[a-z0-9._~+/=-]{8,}`), "${1} [redacted]"},
+	{regexp.MustCompile(`(?i)\b\d{6,12}:[a-z0-9_-]{30,}`), "[redacted]"},
+	{regexp.MustCompile(`(?i)\bAIza[a-z0-9_-]{30,}`), "[redacted]"},
+	// scheme://user:password@host. Greedy: a password may contain "@" or "/".
+	{regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/"'<>]*@`), "${1}[redacted]@"},
+	{regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s:/@"'<>]*:[^\s"'<>]*@`), "${1}[redacted]@"},
+	// Credential headers and key=value pairs, quoted or escaped in any way.
+	{regexp.MustCompile(`(?i)((?:authorization|cookie|pass(?:word|wd|phrase|code)?|pwd|secret|token|credentials?|[_-]key|apikey)\\*["']?\s*[:=]\s*)[^\n]+`), "${1}[redacted]"},
+}
 
 // SanitizeLog masks credentials in log text that is about to leave the NAS. It
 // must run on the whole text, before any truncation: a cut can drop the prefix
 // that identifies the secret and leave the secret itself behind.
+//
+// It is best effort: a secret printed with nothing around it that says so cannot
+// be told from ordinary text.
 func SanitizeLog(text string) string {
-	return secretInLog.ReplaceAllString(SanitizeSecrets(text), "${1}${2}${3}[redacted]")
+	text = SanitizeSecrets(text)
+	for _, rule := range secretLogRules {
+		text = rule.re.ReplaceAllString(text, rule.with)
+	}
+	return text
 }
 
 // SanitizeErr returns err with any credential masked, keeping the original in

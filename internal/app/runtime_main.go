@@ -336,7 +336,8 @@ func sendStartupNotification(ctx *AppContext, bot BotAPI) {
 	ctx.State.LastRunVersion = Version
 	ctx.State.Mu.Unlock()
 	if prevVersion != Version {
-		goSafe("save-state-post-update", func() { saveState(ctx) })
+		// Synchronous: a crash right after start-up must not repeat the announcement.
+		saveState(ctx)
 	}
 
 	crashInfo := checkPreviousBootCrash(ctx)
