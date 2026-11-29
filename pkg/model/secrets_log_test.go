@@ -56,6 +56,15 @@ func TestSanitizeLogMasksCredentials(t *testing.T) {
 		"password: |\n  " + body,
 		"token =\n\n" + body,
 		"Bearer\n" + body,
+		"password: |\n  first\n  " + body,
+		"password: |2-\n  first\n\n  " + body,
+		"password: > # note\n  a\n  " + body,
+		"tokens:\n  - a\n  - " + body,
+		"password:\n  a:\n    b\n  " + body,
+		"-----BEGIN TEST KEY-----\nline\n" + body + "\n-----END TEST KEY-----",
+		"private_key: |\n  -----BEGIN KEY-----\n  " + body + "\n  -----END KEY-----",
+		`{"k":"-----BEGIN KEY-----\n` + body + `"}`,
+		"-----BEGIN KEY-----\n" + body,
 		"password:\ntoken:\n" + body,
 		`{"accessKey":"` + body + `"}`,
 		"privateKey: " + body,
@@ -90,10 +99,20 @@ func TestSanitizeLogMasksCredentials(t *testing.T) {
 
 // A log full of keys must not make the masking quadratic in practice.
 func TestSanitizeLogIsFastOnLargeInput(t *testing.T) {
-	text := strings.Repeat("level=info token: abc password=xyz some ordinary text here\n", 4000)
+	text := strings.Repeat("token=a password: ", 4<<20/18) + "\n" + strings.Repeat("token:\n", 4<<20/7) + strings.Repeat("x://", 1<<18)
 	start := time.Now()
 	SanitizeLog(text)
 	if d := time.Since(start); d > 10*time.Second {
 		t.Fatalf("took %v", d)
+	}
+
+	for _, head := range []string{"password:\n", "-----BEGIN KEY-----\n"} {
+		if got := SanitizeLog(strings.Repeat("z", maxLogLine) + " " + head + "next-secret"); strings.Contains(got, "next-secret") {
+			t.Errorf("value after a capped line leaked (%q)", head)
+		}
+	}
+	// A secret past the line cap must not survive it.
+	if got := SanitizeLog(strings.Repeat("z", maxLogLine) + " tail-secret"); strings.Contains(got, "tail-secret") {
+		t.Error("text past the cap leaked")
 	}
 }

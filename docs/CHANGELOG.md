@@ -11,6 +11,13 @@ section per tag, in reverse chronological order. The date is the tag's creation 
 > release <tag>` only requires a section for the tag being released, so those releases are
 > unaffected — but new tags must follow this format.
 
+## v1.9.4 - 2026-11-29
+
+### Security
+- **Log masking rewritten as a linear line scanner.** v1.9.3 could take very
+  long on a huge line full of keys. Multi-line YAML values and PEM blocks are
+  now masked too.
+
 ## v1.9.3 - 2026-11-29
 
 ### Security
