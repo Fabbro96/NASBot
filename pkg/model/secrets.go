@@ -38,6 +38,9 @@ func SanitizeSecrets(text string) string {
 	})
 }
 
+// secretKeyName matches the names that announce a credential.
+const secretKeyName = `(?:authorization|cookie|pass(?:word|wd|phrase|code)?|pwd|secret|token|credentials?|[_-]key|(?:api|access|private|secret|auth|account|master|encryption|signing)[_ -]?key|x-[a-z0-9-]*key)`
+
 // secretLogRules find credentials in log text. Group 1, when there is one, is
 // the context that stays readable; the rest of the match is the secret.
 //
@@ -46,7 +49,11 @@ func SanitizeSecrets(text string) string {
 // whatever wrote the line, and every disagreement is a leak; the rest of that
 // line is a cheap price, the text is only a diagnostic aid.
 var secretLogRules = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)((?:authorization|cookie|pass(?:word|wd|phrase|code)?|pwd|secret|token|credentials?|[_-]key|(?:api|access|private|secret|auth|account|master|encryption|signing)[_ -]?key|x-[a-z0-9-]*key)\\*["']?[ \t]*[:=][ \t]*)[^\n]+`),
+	regexp.MustCompile(`(?i)(` + secretKeyName + `\\*["']?[ \t]*[:=][ \t]*)[^\n]+`),
+	// The same with the value on the next line. Separate rules: in a single one
+	// an empty value would consume the key of the following line.
+	regexp.MustCompile(`(?i)(` + secretKeyName + `\\*["']?[ \t]*[:=][ \t]*(?:[|>][+-]?)?[ \t\r]*\n\s*)[^\n]+`),
+	regexp.MustCompile(`(?i)(\b(?:bearer|basic)[ \t\r]*\n\s*)[a-z0-9._~+/=-]{8,}`),
 	regexp.MustCompile(`(?i)(\b(?:bearer|basic)[ \t]+)[a-z0-9._~+/=-]{8,}`),
 	regexp.MustCompile(`(?i)(/bot)\d+:[^/\s"]+`),
 	regexp.MustCompile(`(?i)([?&](?:auth|token|api_key|apikey|password)=)[^&\s"]+`),
@@ -69,12 +76,21 @@ var secretLogRules = []*regexp.Regexp{
 func SanitizeLog(text string) string {
 	var secrets [][2]int
 	for _, rule := range secretLogRules {
-		for _, m := range rule.FindAllStringSubmatchIndex(text, -1) {
-			start := m[0]
-			if len(m) > 2 && m[3] >= 0 {
-				start = m[3]
+		for off := 0; off < len(text); {
+			m := rule.FindStringSubmatchIndex(text[off:])
+			if m == nil {
+				break
 			}
-			secrets = append(secrets, [2]int{start, m[1]})
+			start, end := off+m[0], off+m[1]
+			next := end
+			if len(m) > 2 && m[3] > m[0] {
+				// Resume right after the context, not after the secret: what
+				// looks like a value may be the key of the next one.
+				start = off + m[3]
+				next = start
+			}
+			secrets = append(secrets, [2]int{start, end})
+			off = next
 		}
 	}
 	if len(secrets) == 0 {
