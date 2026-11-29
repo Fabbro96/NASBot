@@ -2,6 +2,7 @@ package model
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -37,40 +38,63 @@ func SanitizeSecrets(text string) string {
 	})
 }
 
-// secretLogRules run in order, each on the output of the previous one.
+// secretLogRules find credentials in log text. Group 1, when there is one, is
+// the context that stays readable; the rest of the match is the secret.
 //
-// After a sensitive key everything up to the end of the line is masked. Finding
-// where the value ends means agreeing with the quoting and escaping of whatever
-// wrote the line, and every disagreement is a leak; the rest of that line is a
-// cheap price, the text is only a diagnostic aid.
-var secretLogRules = []struct {
-	re   *regexp.Regexp
-	with string
-}{
-	// Values recognisable on their own, first: the rules below may consume the
-	// context that marks them.
-	{regexp.MustCompile(`(?i)\b(bearer|basic)\s+[a-z0-9._~+/=-]{8,}`), "${1} [redacted]"},
-	{regexp.MustCompile(`(?i)\b\d{6,12}:[a-z0-9_-]{30,}`), "[redacted]"},
-	{regexp.MustCompile(`(?i)\bAIza[a-z0-9_-]{30,}`), "[redacted]"},
+// After a sensitive key everything up to the end of the line is a secret.
+// Finding where the value ends means agreeing with the quoting and escaping of
+// whatever wrote the line, and every disagreement is a leak; the rest of that
+// line is a cheap price, the text is only a diagnostic aid.
+var secretLogRules = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)((?:authorization|cookie|pass(?:word|wd|phrase|code)?|pwd|secret|token|credentials?|[_-]key|(?:api|access|private|secret|auth|account|master|encryption|signing)[_ -]?key|x-[a-z0-9-]*key)\\*["']?[ \t]*[:=][ \t]*)[^\n]+`),
+	regexp.MustCompile(`(?i)(\b(?:bearer|basic)[ \t]+)[a-z0-9._~+/=-]{8,}`),
+	regexp.MustCompile(`(?i)(/bot)\d+:[^/\s"]+`),
+	regexp.MustCompile(`(?i)([?&](?:auth|token|api_key|apikey|password)=)[^&\s"]+`),
+	regexp.MustCompile(`(?i)\b\d{6,12}:[a-z0-9_-]{30,}`),
+	regexp.MustCompile(`(?i)\bAIza[a-z0-9_-]{30,}`),
 	// scheme://user:password@host. Greedy: a password may contain "@" or "/".
-	{regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/"'<>]*@`), "${1}[redacted]@"},
-	{regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s:/@"'<>]*:[^\s"'<>]*@`), "${1}[redacted]@"},
-	// Credential headers and key=value pairs, quoted or escaped in any way.
-	{regexp.MustCompile(`(?i)((?:authorization|cookie|pass(?:word|wd|phrase|code)?|pwd|secret|token|credentials?|[_-]key|apikey)\\*["']?\s*[:=]\s*)[^\n]+`), "${1}[redacted]"},
+	regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/"'<>]*@`),
+	regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s:/@"'<>]*:[^\s"'<>]*@`),
 }
 
 // SanitizeLog masks credentials in log text that is about to leave the NAS. It
 // must run on the whole text, before any truncation: a cut can drop the prefix
 // that identifies the secret and leave the secret itself behind.
 //
+// Every rule looks at the original text and the union of what they found is
+// masked, so no rule can consume the context another one needs.
+//
 // It is best effort: a secret printed with nothing around it that says so cannot
 // be told from ordinary text.
 func SanitizeLog(text string) string {
-	text = SanitizeSecrets(text)
+	var secrets [][2]int
 	for _, rule := range secretLogRules {
-		text = rule.re.ReplaceAllString(text, rule.with)
+		for _, m := range rule.FindAllStringSubmatchIndex(text, -1) {
+			start := m[0]
+			if len(m) > 2 && m[3] >= 0 {
+				start = m[3]
+			}
+			secrets = append(secrets, [2]int{start, m[1]})
+		}
 	}
-	return text
+	if len(secrets) == 0 {
+		return text
+	}
+	sort.Slice(secrets, func(i, j int) bool { return secrets[i][0] < secrets[j][0] })
+
+	var b strings.Builder
+	pos := 0
+	for i := 0; i < len(secrets); {
+		start, end := secrets[i][0], secrets[i][1]
+		for i++; i < len(secrets) && secrets[i][0] <= end; i++ {
+			end = max(end, secrets[i][1])
+		}
+		b.WriteString(text[pos:start])
+		b.WriteString("[redacted]")
+		pos = end
+	}
+	b.WriteString(text[pos:])
+	return b.String()
 }
 
 // SanitizeErr returns err with any credential masked, keeping the original in
