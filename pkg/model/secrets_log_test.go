@@ -19,12 +19,35 @@ func TestSanitizeLogMasksCredentials(t *testing.T) {
 		"DB_PASSWORD: " + body,
 		`{"api_key": "` + body + ` with spaces"}`,
 		"key AIza" + body,
+		"Authorization: ApiKey " + body,
+		"Authorization: " + body + " " + body,
+		`Authorization: Digest username="u", response="` + body + `"`,
+		"Authorization: AWS4-HMAC-SHA256 Credential=x/y, Signature=" + body,
+		"map[Accept:[*/*] Authorization:[Bearer " + body + "]]",
+		`{"headers":{"Authorization":"ApiKey ` + body + `"}}`,
+		"Cookie: a=1; session=" + body,
+		"Set-Cookie: sid=" + body + "; Path=/",
+		"X-Api-Key: " + body,
+		`msg="{\"password\":\"` + body + `\"}"`,
+		`msg="{\"password\":\"a b ` + body + `\"}"`,
+		`{\\\"token\\\":\\\"` + body + `\\\"}`,
+		`{"password":"a\"` + body + `"}`,
+		`password='it\'s ` + body + `'`,
+		"password=a,b;c&" + body,
+		"DB_PASS=" + body,
+		"pwd: " + body,
+		"secret_key=" + body,
+		"postgres://user:" + body + "@db:5432/x",
+		"redis://:" + body + "@cache",
+		"https://user:p@" + body + "@host/path",
+		"https://user:p/" + body + "@host/path",
+		"https://" + body + "@github.com/o/r.git",
 	} {
 		if got := SanitizeLog(line); strings.Contains(got, body) {
 			t.Errorf("leaked: %q -> %q", line, got)
 		}
 	}
-	for _, line := range []string{"Nov 29 10:00:01 nas kernel: sda: 12:34:56 ok", "container plex healthy", "eth0: 00:11:22:33:44:55"} {
+	for _, line := range []string{"Nov 29 10:00:01 nas kernel: sda: 12:34:56 ok", "container plex healthy", "eth0: 00:11:22:33:44:55", "GET https://example.com/a?b=c 200", "authentication ok for user bob"} {
 		if got := SanitizeLog(line); got != line {
 			t.Errorf("altered %q -> %q", line, got)
 		}

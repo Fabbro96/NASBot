@@ -37,21 +37,39 @@ func SanitizeSecrets(text string) string {
 	})
 }
 
-// secretInLog matches the credentials that show up in system and container logs,
-// beyond the URL forms above: authorization headers, bare bot tokens, Google API
-// keys and key=value or "key": "value" pairs.
-var secretInLog = regexp.MustCompile(
-	`(?i)((?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:(?:bearer|basic|token)\s+)?)[^\s"',;]+` +
-		`|(\bbearer\s+)[a-z0-9._~+/=-]{8,}` +
-		`|\b\d{6,12}:[a-z0-9_-]{30,}` +
-		`|\bAIza[a-z0-9_-]{30,}` +
-		`|((?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s"',;&]+)`)
+// The log rules run in order, each on the output of the previous one. They mask
+// whole values and prefer to hide too much: the text is only a diagnostic aid.
+var secretLogRules = []struct {
+	re   *regexp.Regexp
+	with string
+}{
+	// Credential headers, up to the closing quote or bracket, or the end of the
+	// line: the scheme is open-ended (Bearer, Digest, ApiKey, AWS4-HMAC-SHA256).
+	{regexp.MustCompile(`(?i)((?:authorization|cookie|x-[a-z0-9-]*(?:key|token|secret))\\*["']?\s*[:=]\s*)(?:\\*"(?:\\[^"\n]|[^"\\\n])*\\*"|'[^'\n]*'|\[[^\]\n]*\]|[^\n]+)`), "${1}[redacted]"},
+	// scheme://user:password@host. Greedy: a password may contain "@" itself.
+	{regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/"'<>]*@`), "${1}[redacted]@"},
+	// The same with a "/" inside the password.
+	{regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s:/@"'<>]*:[^\s"'<>]*@`), "${1}[redacted]@"},
+	// key=value, key: value and "key": "value", also inside escaped JSON.
+	{regexp.MustCompile(`(?i)((?:pass(?:word|wd|phrase|code)?|pwd|secret|token|credentials?|(?:api|access|private|secret|auth)[_-]?key)\\*["']?\s*[:=]\s*)(?:\\+"[^\n]*?\\+"|"(?:\\[^\n]|[^"\\\n])*"|\\+'[^\n]*?\\+'|'(?:\\[^\n]|[^'\\\n])*'|\[[^\]\n]*\]|[^\s]+)`), "${1}[redacted]"},
+	// Values recognisable on their own.
+	{regexp.MustCompile(`(?i)\b(bearer|basic)\s+[a-z0-9._~+/=-]{8,}`), "${1} [redacted]"},
+	{regexp.MustCompile(`(?i)\b\d{6,12}:[a-z0-9_-]{30,}`), "[redacted]"},
+	{regexp.MustCompile(`(?i)\bAIza[a-z0-9_-]{30,}`), "[redacted]"},
+}
 
 // SanitizeLog masks credentials in log text that is about to leave the NAS. It
 // must run on the whole text, before any truncation: a cut can drop the prefix
 // that identifies the secret and leave the secret itself behind.
+//
+// It is best effort: a secret printed with nothing around it that says so cannot
+// be told from ordinary text.
 func SanitizeLog(text string) string {
-	return secretInLog.ReplaceAllString(SanitizeSecrets(text), "${1}${2}${3}[redacted]")
+	text = SanitizeSecrets(text)
+	for _, rule := range secretLogRules {
+		text = rule.re.ReplaceAllString(text, rule.with)
+	}
+	return text
 }
 
 // SanitizeErr returns err with any credential masked, keeping the original in

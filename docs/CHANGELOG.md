@@ -11,6 +11,13 @@ section per tag, in reverse chronological order. The date is the tag's creation 
 > release <tag>` only requires a section for the tag being released, so those releases are
 > unaffected — but new tags must follow this format.
 
+## v1.9.1 - 2026-11-29
+
+### Security
+- **Wider credential masking in logs** shown in chat or sent to Gemini: every
+  `Authorization` scheme, cookies and API key headers, passwords in URLs,
+  escaped JSON, and values containing delimiters. Masking stays best effort.
+
 ## v1.9.0 - 2026-11-29
 
 ### Security
