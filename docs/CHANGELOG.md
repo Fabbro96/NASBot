@@ -11,6 +11,13 @@ section per tag, in reverse chronological order. The date is the tag's creation 
 > release <tag>` only requires a section for the tag being released, so those releases are
 > unaffected — but new tags must follow this format.
 
+## v1.9.2 - 2026-11-29
+
+### Security
+- **Log masking no longer depends on the order of its rules**, so one match
+  cannot hide the context of another, and `secretKey`, `accessKey` and similar
+  names, missed by v1.9.1, are masked again.
+
 ## v1.9.1 - 2026-11-29
 
 ### Security
