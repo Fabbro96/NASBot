@@ -70,8 +70,8 @@ Backups (`/backup`) are written with `0600` for the same reason, and
   `scripts/shellcheck_all.sh`, the same entrypoint the `ShellCheck` job uses in
   `.github/workflows/ci.yml`, so `pre-push` catches shell problems before the push and
   not only the CI.
-- Other required checks: `Secret Scan`, `Build & Test` (Go 1.23.x and 1.27.x),
-  `Deadlock & Race (Go 1.23.x)`, `Dependency Review`, `CodeQL Analysis`.
+- Other required checks: `Secret Scan`, `Build & Test` (minimum and latest Go),
+  `Deadlock & Race (minimum Go)`, `Dependency Review`, `CodeQL Analysis`.
   `Go Vulnerability Check` (`govulncheck`) runs but is not required.
 - Branch protection baseline: see [governance/BRANCH_PROTECTION.md](governance/BRANCH_PROTECTION.md).
 - GitHub UI rollout guide: see [governance/GITHUB_RULESET_SETUP.md](governance/GITHUB_RULESET_SETUP.md).

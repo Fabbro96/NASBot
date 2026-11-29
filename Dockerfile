@@ -11,10 +11,8 @@
 # whole .git history and the local build artifacts into the builder stage.
 # ============================================================================
 
-# golang 1.27 is in the CI matrix (.github/workflows/ci.yml runs 1.23.x and
-# 1.27.x) and in the deadlock/race gate (1.23.x and 1.27.x), and is >= the
-# 1.23 declared in go.mod, so the image is compiled by a toolchain the gates
-# actually test rather than by one nothing exercises.
+# CI and the deadlock/race gate test the minimum Go of go.mod and the current
+# stable one; this builder must stay between the two. Dependabot moves it.
 #
 # This line is deliberately not a floating tag: a builder that changes under
 # you turns a working secondary path into a failed build.

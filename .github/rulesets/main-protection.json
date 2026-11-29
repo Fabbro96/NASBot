@@ -42,13 +42,13 @@
             "context": "ShellCheck"
           },
           {
-            "context": "Build & Test (Go 1.23.x)"
+            "context": "Build & Test (minimum Go)"
           },
           {
-            "context": "Build & Test (Go 1.27.x)"
+            "context": "Build & Test (latest Go)"
           },
           {
-            "context": "Deadlock & Race (Go 1.23.x)"
+            "context": "Deadlock & Race (minimum Go)"
           },
           {
             "context": "Dependency Review"

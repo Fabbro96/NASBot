@@ -92,9 +92,8 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          # A supported toolchain: 1.23 (the go.mod minimum, still tested in CI)
-          # is end of life and no longer gets standard library security fixes.
-          go-version: "1.27.x"
+          # Always a supported toolchain, so releases get standard library fixes.
+          go-version: stable
           cache: true
 
       - name: Download modules

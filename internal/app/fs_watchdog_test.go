@@ -283,7 +283,7 @@ func TestFSWatchdogMessagesSurviveEveryLanguage(t *testing.T) {
 					t.Errorf("%s/%s: the arguments did not land in the text:\n%s", lang, key, out)
 				}
 			} else {
-				out = fmt.Sprintf(tmpl)
+				out = tmpl
 			}
 
 			if strings.Contains(out, "%!") {

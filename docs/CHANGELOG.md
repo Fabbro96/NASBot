@@ -11,6 +11,15 @@ section per tag, in reverse chronological order. The date is the tag's creation 
 > release <tag>` only requires a section for the tag being released, so those releases are
 > unaffected — but new tags must follow this format.
 
+## Unreleased
+
+### Changed
+- **Go 1.26 is the minimum to build from source**; released binaries and images
+  need no Go. gopsutil v4 and every other module updated.
+- CI check names no longer carry a Go version. The minimum is read from
+  `go.mod` and the latest is the current stable Go, so a Go upgrade no longer
+  needs a change to the branch rules.
+
 ## v1.9.5 - 2026-11-29
 
 ### Added
@@ -31,7 +40,8 @@ section per tag, in reverse chronological order. The date is the tag's creation 
 
 ### Tested
 - The container image runs end to end against fake Telegram and Gemini servers
-  that enforce the real limits: every command and button, in all six languages.
+  that enforce the main limits: the commands and menus, in all six languages.
+  Actions that really reboot or shut down the machine were not run.
 
 ## v1.9.4 - 2026-11-29
 

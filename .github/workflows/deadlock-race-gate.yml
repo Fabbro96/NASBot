@@ -15,19 +15,22 @@ concurrency:
 
 jobs:
   deadlock-race:
-    # A matrix, not a fixed version: the builder image moved to 1.27, so the race
-    # gate has to exercise the toolchain that actually ships the container.
-    # 1.23.x stays in the matrix because it is the check name the `main` ruleset
-    # requires — a required check that stops reporting leaves every pull request
-    # waiting forever, which is the trap this matrix avoids by keeping it.
     # fail-fast is off so one version failing does not hide the other's result.
-    name: Deadlock & Race (Go ${{ matrix.go-version }})
+    name: Deadlock & Race (${{ matrix.toolchain }} Go)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        go-version: ["1.23.x", "1.27.x"]
+        # The check names say what they test, not a version: the branch ruleset
+        # requires them by name, and a name with a version in it blocks every
+        # pull request the day the version changes. "minimum" is whatever go.mod
+        # declares, "latest" is the current stable Go.
+        include:
+          - toolchain: minimum
+            go-version-file: go.mod
+          - toolchain: latest
+            go-version: stable
 
     steps:
       - name: Checkout
@@ -37,6 +40,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.go-version }}
+          go-version-file: ${{ matrix.go-version-file }}
           cache: true
 
       - name: Download modules

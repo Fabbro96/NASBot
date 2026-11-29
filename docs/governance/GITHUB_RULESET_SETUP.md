@@ -41,9 +41,9 @@ scripts/apply_github_rulesets.sh --repo Fabbro96/NASBot --dry-run
    workflow `name:` fields:
    - `Secret Scan`
    - `ShellCheck`
-   - `Build & Test (Go 1.23.x)`
-   - `Build & Test (Go 1.27.x)`
-   - `Deadlock & Race (Go 1.23.x)`
+   - `Build & Test (minimum Go)`
+   - `Build & Test (latest Go)`
+   - `Deadlock & Race (minimum Go)`
    - `Dependency Review`
    - `CodeQL Analysis`
 8. Save ruleset.
