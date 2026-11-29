@@ -311,7 +311,7 @@ func fetchLatestRelease(ctx *AppContext) (releaseCandidate, error) {
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return releaseCandidate{}, fmt.Errorf("github release API error %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return releaseCandidate{}, fmt.Errorf("github release API error %d: %s", resp.StatusCode, truncate(strings.TrimSpace(string(body)), 200))
 	}
 
 	var rel githubRelease
@@ -356,7 +356,7 @@ func notifyUpdateAvailable(ctx *AppContext, bot BotAPI, rel releaseCandidate) {
 	kb := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData("⬇️ "+ctx.Tr("update_apply_now"), "update_apply_latest"),
-			tgbotapi.NewInlineKeyboardButtonURL("📦 Release", rel.URL),
+			tgbotapi.NewInlineKeyboardButtonURL("📦 "+ctx.Tr("release_page"), rel.URL),
 		),
 	)
 	msg := tgbotapi.NewMessage(updaterOwnerChatID(ctx), text)
@@ -454,7 +454,19 @@ func updaterTargetPath() (string, error) {
 // updaterHTTPClient is used for release downloads instead of ctx.HTTP, whose
 // 30s timeout is too short for a release binary.
 func updaterHTTPClient(timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout}
+	return &http.Client{
+		Timeout: timeout,
+		// The allowlist must hold for every hop, not only for the first URL.
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("too many redirects")
+			}
+			if !downloadHostAllowed(req.URL.String()) {
+				return fmt.Errorf("refusing redirect to untrusted host %s", req.URL.Host)
+			}
+			return nil
+		},
+	}
 }
 
 // downloadToFile streams url into a fresh temporary file created in dir and

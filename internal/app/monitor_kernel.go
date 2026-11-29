@@ -149,10 +149,8 @@ func checkKernelEvents(ctx *AppContext, bot BotAPI) {
 	ctx.Monitor.KwLastCheckError = ""
 	ctx.Monitor.Mu.Unlock()
 
-	if len(lines) == 0 {
-		return
-	}
-
+	// No early return on an empty log: it is a valid baseline, and without it
+	// the first event of a freshly cleared buffer would be taken for old news.
 	processKernelLines(ctx, bot, lines)
 }
 
@@ -220,7 +218,7 @@ func processKernelLines(ctx *AppContext, bot BotAPI, lines []string) {
 			ctxText = format.Truncate(ctxText, kernelContextRunes)
 		}
 
-		ctx.State.AddEvent("critical", fmt.Sprintf("%s detected", evt.Name))
+		ctx.State.AddEvent("critical", fmt.Sprintf(ctx.Tr("ev_kernel"), evt.Name))
 		slog.Warn("KernelWatchdog event detected", "event", evt.Name, "line", lastLine)
 
 		// Special handling for OOM
@@ -240,7 +238,7 @@ func processKernelLines(ctx *AppContext, bot BotAPI, lines []string) {
 
 		// Fallback or standard message
 		if msg == "" {
-			msg = fmt.Sprintf(ctx.Tr(evt.TrKey), ctxText)
+			msg = fmt.Sprintf(ctx.Tr(evt.TrKey), codeText(ctxText))
 		}
 
 		// ALWAYS send — critical events ignore quiet hours
@@ -412,7 +410,7 @@ func checkPreviousBootCrash(ctx *AppContext) string {
 		if len(crashLines) > 5 {
 			crashLines = crashLines[len(crashLines)-5:]
 		}
-		return fmt.Sprintf(ctx.Tr("crash_detected_prev_boot"), strings.Join(crashLines, "\n"))
+		return fmt.Sprintf(ctx.Tr("crash_detected_prev_boot"), codeText(format.Truncate(strings.Join(crashLines, "\n"), 1500)))
 	}
 
 	return ""

@@ -40,7 +40,7 @@ func setupTestAppContextForDisks() *AppContext {
 		},
 	}
 	ctx := InitApp(cfg)
-	ctx.Settings.SetLanguage("it")
+	ctx.Settings.SetLanguage("en")
 	return ctx
 }
 

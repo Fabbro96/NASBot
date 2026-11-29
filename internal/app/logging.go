@@ -32,7 +32,7 @@ func ensureParentDir(path string) {
 	if dir == "" || dir == "." {
 		return
 	}
-	_ = os.MkdirAll(dir, 0755)
+	_ = os.MkdirAll(dir, 0o750)
 }
 
 // setupLogger initializes the structured logger

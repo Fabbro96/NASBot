@@ -233,7 +233,7 @@ func runWatchdogLoop(runCtx context.Context, ctx *AppContext, bot BotAPI, wd wat
 		case <-runCtx.Done():
 			return
 		case <-timer.C:
-			wd.run(ctx, bot, runCtx)
+			runGuarded("watchdog-"+wd.name, func() { wd.run(ctx, bot, runCtx) })
 
 			select {
 			case <-runCtx.Done():

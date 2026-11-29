@@ -11,7 +11,7 @@ type ReportCmd struct{}
 
 func (c *ReportCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Message, args string) {
 	chatID := msg.Chat.ID
-	modelName := defaultGeminiModel
+	modelName := geminiModel(ctx)
 	loadingMsg := tgbotapi.NewMessage(chatID, trf(ctx.Tr, "generating_report", modelName))
 	loadingMsg.ParseMode = tgbotapi.ModeMarkdown
 	sentMsg, err := bot.Send(loadingMsg)

@@ -79,44 +79,39 @@ func checkDockerHealth(ctx *AppContext, bot BotAPI) {
 	// container list, so the body reports the actual cause: an unreachable CLI
 	// also means no containers could be detected, but the error is the reason.
 	body := fmt.Sprintf(ctx.Tr("wd_no_containers"), downMinutes) +
-		fmt.Sprintf(ctx.Tr("health_watchdogs_last_error"), err)
+		fmt.Sprintf(ctx.Tr("health_watchdogs_last_error"), codeText(sanitizeErr(err).Error()))
 
 	if !cfg.Docker.Watchdog.AutoRestartService {
 		if !ctx.IsQuietHours() {
 			title := ctx.Tr("wd_title")
 			footer := ctx.Tr("wd_disabled")
-			safeSend(bot, tgbotapi.NewMessage(cfg.AllowedUserID, title+body+footer))
+			safeSend(bot, newMarkdownMessage(cfg.AllowedUserID, title+body+footer))
 		}
-		ctx.State.AddEvent("warning", "Docker watchdog triggered (restart disabled)")
+		ctx.State.AddEvent("warning", ctx.Tr("ev_wd_disabled"))
 		return
 	}
 
 	if !ctx.IsQuietHours() {
 		title := ctx.Tr("wd_title")
 		footer := ctx.Tr("wd_restarting")
-		safeSend(bot, tgbotapi.NewMessage(cfg.AllowedUserID, title+body+footer))
+		safeSend(bot, newMarkdownMessage(cfg.AllowedUserID, title+body+footer))
 	}
 
-	ctx.State.AddEvent("action", "Docker watchdog restart triggered")
+	ctx.State.AddEvent("action", ctx.Tr("ev_wd_restart"))
 
 	c, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
 	defer cancel()
 
-	var out []byte
-	if commandExists("systemctl") {
-		out, err = runCommandOutput(c, "systemctl", "restart", "docker")
-	} else {
-		out, err = runCommandOutput(c, "service", "docker", "restart")
-	}
+	out, err := restartDockerService(c)
 	if err != nil {
 		if !ctx.IsQuietHours() {
-			safeSend(bot, tgbotapi.NewMessage(cfg.AllowedUserID, fmt.Sprintf(ctx.Tr("docker_restart_err"), err)))
+			safeSend(bot, newMarkdownMessage(cfg.AllowedUserID, fmt.Sprintf(ctx.Tr("docker_restart_err"), err)))
 		}
 		slog.Error("Docker restart fail", "err", err, "output", string(out))
 		return
 	}
 	if !ctx.IsQuietHours() {
-		safeSend(bot, tgbotapi.NewMessage(cfg.AllowedUserID, ctx.Tr("docker_restart_sent")))
+		safeSend(bot, newMarkdownMessage(cfg.AllowedUserID, ctx.Tr("docker_restart_sent")))
 	}
 }
 
@@ -667,8 +662,8 @@ func pruneItemBlock(ctx *AppContext, items []string) string {
 func prunePreviewKeyboard(ctx *AppContext, token string) tgbotapi.InlineKeyboardMarkup {
 	return tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("✅ "+ctx.Tr("yes"), pruneConfirmDataPrefix+token),
-			tgbotapi.NewInlineKeyboardButtonData("❌ "+ctx.Tr("no"), pruneCancelDataPrefix+token),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("yes"), pruneConfirmDataPrefix+token),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("no"), pruneCancelDataPrefix+token),
 		),
 	)
 }
@@ -725,8 +720,8 @@ func executePruneNow(ctx *AppContext, bot BotAPI, chatID int64, msgID int) {
 		if c.Err() == context.DeadlineExceeded {
 			reason = ctx.Tr("prune_err_timeout")
 		}
-		msg = fmt.Sprintf(ctx.Tr("prune_err_title"), reason)
-		ctx.State.AddEvent("warning", msg)
+		msg = fmt.Sprintf(ctx.Tr("prune_err_title"), codeText(reason))
+		ctx.State.AddEvent("warning", fmt.Sprintf(ctx.Tr("ev_prune_failed"), reason))
 		slog.Error("Docker: weekly prune failed", "err", sanitizeErr(err), "output", string(out))
 	} else {
 		msg = fmt.Sprintf(ctx.Tr("prune_ok_title"), lastDockerOutputLine(string(out)))
@@ -737,7 +732,7 @@ func executePruneNow(ctx *AppContext, bot BotAPI, chatID int64, msgID int) {
 	kb := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData("🐳 "+ctx.Tr("docker_menu_home_containers"), "show_docker"),
-			tgbotapi.NewInlineKeyboardButtonData("🏠 "+ctx.Tr("docker_menu_home"), "back_main"),
+			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("docker_menu_home"), "back_main"),
 		),
 	)
 	editMessage(bot, chatID, msgID, msg, &kb)

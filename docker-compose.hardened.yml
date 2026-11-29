@@ -24,7 +24,7 @@
 # ============================================================================
 services:
   nasbot:
-    image: ghcr.io/fabbro96/nasbot:1.8
+    image: ghcr.io/fabbro96/nasbot:1.9
     container_name: nasbot
     restart: unless-stopped
     network_mode: "host"
@@ -49,6 +49,9 @@ services:
 
     volumes:
       - ./config.json:/app/config.json
+      # State and logs. Without it language, schedules and the reboot-loop guard
+      # are lost every time the container is recreated.
+      - ./var:/app/var
       - /var/run/docker.sock:/var/run/docker.sock
       - /dev:/dev:ro
       - /sys:/sys:ro

@@ -262,7 +262,7 @@ func isVirtualOrIgnoredFS(device, fstype, mountpoint string) bool {
 }
 
 // formatContainerList builds a Telegram-safe container list string, truncating if needed
-func formatContainerList(affected []string) string {
+func formatContainerList(ctx *AppContext, affected []string) string {
 	if len(affected) == 0 {
 		return ""
 	}
@@ -270,7 +270,7 @@ func formatContainerList(affected []string) string {
 	suffix := ""
 	if len(affected) > maxContainersInAlert {
 		display = affected[:maxContainersInAlert]
-		suffix = fmt.Sprintf(" _+%d altri_", len(affected)-maxContainersInAlert)
+		suffix = fmt.Sprintf(" "+ctx.Tr("and_more"), len(affected)-maxContainersInAlert)
 	}
 	return "`" + strings.Join(display, "`, `") + "`" + suffix
 }
@@ -306,17 +306,17 @@ func handleDiskRemoved(ctx *AppContext, bot BotAPI, mount string, oldInfo DiskMo
 	}
 
 	slog.Warn("Disk unmounted/removed", "mount", mount, "device", oldInfo.Device)
-	ctx.State.AddEvent("critical", fmt.Sprintf("Disk %s (%s) unmounted", mount, oldInfo.Device))
+	ctx.State.AddEvent("critical", fmt.Sprintf(ctx.Tr("ev_disk_unmounted"), mount, oldInfo.Device))
 
 	affected := getContainersUsingMount(ctx, mount)
 	affectedText := ""
 	if len(affected) > 0 {
-		affectedText = "\n\n" + fmt.Sprintf(ctx.Tr("disk_affected_containers"), formatContainerList(affected))
+		affectedText = "\n\n" + fmt.Sprintf(ctx.Tr("disk_affected_containers"), formatContainerList(ctx, affected))
 	}
 
 	devName := oldInfo.Device
 	if devName == "" {
-		devName = "unknown"
+		devName = ctx.Tr("unknown")
 	}
 
 	msg := fmt.Sprintf(ctx.Tr("disk_unmounted_alert"), mount, devName) + affectedText
@@ -337,11 +337,11 @@ func handleDiskAdded(ctx *AppContext, bot BotAPI, mount string, info DiskMountIn
 	}
 
 	slog.Info("Disk mounted/added", "mount", mount, "device", info.Device)
-	ctx.State.AddEvent("info", fmt.Sprintf("Disk %s (%s) mounted", mount, info.Device))
+	ctx.State.AddEvent("info", fmt.Sprintf(ctx.Tr("ev_disk_mounted"), mount, info.Device))
 
 	devName := info.Device
 	if devName == "" {
-		devName = "unknown"
+		devName = ctx.Tr("unknown")
 	}
 	fsType := info.Fstype
 	if fsType == "" {
@@ -371,12 +371,12 @@ func handleDiskReconnected(ctx *AppContext, bot BotAPI, mount string, oldInfo, n
 	}
 
 	slog.Warn("Disk reconnected with changed device node", "mount", mount, "old_device", oldInfo.Device, "new_device", newInfo.Device)
-	ctx.State.AddEvent("critical", fmt.Sprintf("Disk %s reconnected: %s -> %s", mount, oldInfo.Device, newInfo.Device))
+	ctx.State.AddEvent("critical", fmt.Sprintf(ctx.Tr("ev_disk_reconnected"), mount, oldInfo.Device, newInfo.Device))
 
 	affected := getContainersUsingMount(ctx, mount)
 	affectedText := ""
 	if len(affected) > 0 {
-		affectedText = "\n\n" + fmt.Sprintf(ctx.Tr("disk_affected_containers"), formatContainerList(affected))
+		affectedText = "\n\n" + fmt.Sprintf(ctx.Tr("disk_affected_containers"), formatContainerList(ctx, affected))
 	}
 
 	msg := fmt.Sprintf(ctx.Tr("disk_reconnected_alert"), mount, oldInfo.Device, newInfo.Device) +
@@ -395,7 +395,7 @@ func handleDiskIOError(ctx *AppContext, bot BotAPI, mount string, info DiskMount
 	}
 
 	slog.Error("Disk I/O error detected", "mount", mount, "error", info.ErrorMsg)
-	ctx.State.AddEvent("critical", fmt.Sprintf("Disk %s I/O error: %s", mount, info.ErrorMsg))
+	ctx.State.AddEvent("critical", fmt.Sprintf(ctx.Tr("ev_disk_io_error"), mount, info.ErrorMsg))
 
 	devName := info.Device
 	if devName == "" {
@@ -403,7 +403,7 @@ func handleDiskIOError(ctx *AppContext, bot BotAPI, mount string, info DiskMount
 	}
 	errStr := info.ErrorMsg
 	if errStr == "" {
-		errStr = "I/O error / inaccessible"
+		errStr = ctx.Tr("disk_inaccessible")
 	}
 
 	msg := fmt.Sprintf(ctx.Tr("disk_io_error_alert"), mount, devName, errStr)

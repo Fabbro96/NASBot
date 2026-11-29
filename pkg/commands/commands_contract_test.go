@@ -1004,7 +1004,7 @@ func TestGetLogsTextReportsNoLogsRatherThanAnEmptyBlock(t *testing.T) {
 	if strings.Contains(got, "```") {
 		t.Errorf("an empty code block was emitted:\n%s", got)
 	}
-	if !strings.Contains(got, "[logs_title]") || !strings.Contains(got, "No logs") {
+	if !strings.Contains(got, "[logs_title]") || !strings.Contains(got, "[logs_none]") {
 		t.Errorf("expected the no-logs message, got:\n%s", got)
 	}
 }

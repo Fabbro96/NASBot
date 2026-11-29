@@ -38,11 +38,6 @@ const (
 	defaultHealthCritPc = 95.0
 	// maxLogLineChars is the per-line cap of /logsearch matches.
 	maxLogLineChars = 100
-
-	// defaultGeminiModel is the model shown while a Gemini call is running.
-	// The fallback chain lives in internal/app/reports_ai.go; there is no
-	// gemini_model field in config.json yet.
-	defaultGeminiModel = "gemini-3.1-flash-lite"
 )
 
 // iconUnknown marks a reading that does not exist (sensor missing, smartctl not

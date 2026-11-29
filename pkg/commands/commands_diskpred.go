@@ -68,7 +68,7 @@ func getDiskPredictionText(ctx *AppContext) string {
 
 	// SSD
 	writeDiskPred := func(icon, name string, pred DiskPrediction, state predState, usedPct float64) {
-		b.WriteString(fmt.Sprintf("%s *%s* — %.1f%% used\n", icon, name, usedPct))
+		b.WriteString(trf(tr, "diskpred_used", icon, name, usedPct))
 		switch state {
 		case predNoData:
 			b.WriteString(tr("diskpred_no_data"))

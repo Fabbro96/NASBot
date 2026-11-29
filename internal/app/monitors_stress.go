@@ -49,22 +49,22 @@ func checkResourceStress(ctx *AppContext, bot BotAPI, resource string, currentVa
 				unit = "I/O"
 			case "SSD":
 				emoji = "💿"
-				unit = "Usage"
+				unit = ctx.Tr("stress_usage")
 			case "CPU":
 				emoji = "🧠"
-				unit = "Usage"
+				unit = ctx.Tr("stress_usage")
 			case "RAM":
 				emoji = "💾"
-				unit = "Usage"
+				unit = ctx.Tr("stress_usage")
 			case "Swap":
 				emoji = "🔄"
-				unit = "Usage"
+				unit = ctx.Tr("stress_usage")
 			}
 
 			notifyMsg = fmt.Sprintf(ctx.Tr("stress_notify_fmt"), emoji, resource, unit, currentValue, stressDuration.Round(time.Second))
 			tracker.Notified = true
 			eventType = "warning"
-			eventMsg = fmt.Sprintf("%s high (%.0f%%) for %s", resource, currentValue, stressDuration.Round(time.Second))
+			eventMsg = fmt.Sprintf(ctx.Tr("ev_stress_high"), resource, currentValue, stressDuration.Round(time.Second))
 		}
 	} else {
 		if !tracker.CurrentStart.IsZero() {
@@ -77,7 +77,7 @@ func checkResourceStress(ctx *AppContext, bot BotAPI, resource string, currentVa
 			if tracker.Notified && !ctx.IsQuietHours() {
 				notifyMsg = fmt.Sprintf(ctx.Tr("stress_normalized_fmt"), resource, stressDuration.Round(time.Second))
 				eventType = "info"
-				eventMsg = fmt.Sprintf("%s normalized after %s", resource, stressDuration.Round(time.Second))
+				eventMsg = fmt.Sprintf(ctx.Tr("ev_stress_normal"), resource, stressDuration.Round(time.Second))
 			}
 
 			tracker.CurrentStart = time.Time{}

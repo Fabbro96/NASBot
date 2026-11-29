@@ -17,6 +17,7 @@ func init() {
 		SendLanguageSelection:        sendLanguageSelection,
 		SendSettingsMenu:             sendSettingsMenu,
 		CallGeminiWithFallback:       callGeminiWithFallback,
+		GeminiModel:                  func(ctx *pcommands.AppContext) string { return geminiModels(ctx)[0] },
 		GetTrendSummary:              getTrendSummary,
 		GetDiskInfoText:              GetDiskInfoText,
 		GetCachedContainerList:       getCachedContainerList,

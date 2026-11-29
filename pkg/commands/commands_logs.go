@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,10 +18,10 @@ func getLogsText(ctx *AppContext) string {
 	recentLogs, err := getRecentLogs(ctx)
 	if err != nil {
 		slog.Warn("/logs could not read system logs", "err", sanitizeErr(err))
-		return fmt.Sprintf("%s_No logs available_\n", tr("logs_title"))
+		return tr("logs_title") + tr("logs_none")
 	}
 
-	return fmt.Sprintf("%s```\n%s\n```", tr("logs_title"), recentLogs)
+	return fmt.Sprintf("%s```\n%s\n```", tr("logs_title"), codeText(recentLogs))
 }
 
 // errNoLogs is internal only: the user sees the translated "no logs" message.
@@ -71,6 +72,9 @@ func getRecentLogs(_ *AppContext) (string, error) {
 //  LOG SEARCH
 // ═══════════════════════════════════════════════════════════════════
 
+// reContainerName is the grammar Docker itself enforces on container names.
+var reContainerName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$`)
+
 func getLogSearchText(ctx *AppContext, args string) string {
 	tr := ctx.Tr
 	// Parse: container keyword
@@ -82,8 +86,8 @@ func getLogSearchText(ctx *AppContext, args string) string {
 	container := parts[0]
 	keyword := parts[1]
 
-	// Sanitize container name to prevent injection
-	if strings.ContainsAny(container, ";|&$`\\\"'") {
+	// docker would read a leading "-" as an option, so only real names pass.
+	if !reContainerName.MatchString(container) {
 		return tr("logsearch_invalid_container")
 	}
 
@@ -93,7 +97,7 @@ func getLogSearchText(ctx *AppContext, args string) string {
 
 	out, err := runCommandOutput(reqCtx, "docker", "logs", "--tail", "500", container)
 	if err != nil {
-		return fmt.Sprintf("❌ Error: `%v`", err)
+		return trf(tr, "err_generic", codeText(sanitizeErr(err).Error()))
 	}
 
 	// Filter lines containing keyword
@@ -109,7 +113,7 @@ func getLogSearchText(ctx *AppContext, args string) string {
 	}
 
 	if len(matches) == 0 {
-		return trf(tr, "logsearch_no_matches", keyword, container)
+		return trf(tr, "logsearch_no_matches", codeText(keyword), container)
 	}
 
 	// Limit to last 10 matches
@@ -119,11 +123,11 @@ func getLogSearchText(ctx *AppContext, args string) string {
 	}
 
 	var b strings.Builder
-	b.WriteString(trf(tr, "logsearch_title", keyword, container))
+	b.WriteString(trf(tr, "logsearch_title", codeText(keyword), container))
 	b.WriteString(trf(tr, "logsearch_found_fmt", totalFound, len(matches)))
 	b.WriteString("```\n")
 	for _, m := range matches {
-		b.WriteString(m + "\n")
+		b.WriteString(codeText(m) + "\n")
 	}
 	b.WriteString("```")
 

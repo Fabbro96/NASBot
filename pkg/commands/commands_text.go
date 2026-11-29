@@ -62,6 +62,15 @@ func countVerbs(tmpl string) int {
 	return count
 }
 
+// trDays picks the every-day wording for an interval of one day: "every 1 days"
+// is wrong in every language.
+func trDays(tr func(string) string, oneKey, manyKey string, days int) string {
+	if days == 1 {
+		return tr(oneKey)
+	}
+	return trf(tr, manyKey, days)
+}
+
 // ═══════════════════════════════════════════════════════════════════
 //  TEXT GENERATORS (use cache, instant response)
 // ═══════════════════════════════════════════════════════════════════
@@ -171,6 +180,10 @@ func getStatusText(ctx *AppContext) string {
 	return strings.Join(sections, "\n")
 }
 
+// codeText makes s safe inside a code span or fence, where only a backtick ends
+// the entity.
+func codeText(s string) string { return strings.ReplaceAll(s, "`", "'") }
+
 func escapeMarkdown(s string) string {
 	s = strings.ReplaceAll(s, "_", "\\_")
 	s = strings.ReplaceAll(s, "*", "\\*")
@@ -197,7 +210,7 @@ func getTempText(ctx *AppContext) string {
 	cpuTemp := readCPUTemp()
 	cpuIcon, cpuStatus := cpuTempStatus(ctx, cpuTemp)
 	if cpuTemp <= 0 {
-		b.WriteString(fmt.Sprintf("%s CPU: N/A — %s\n\n", cpuIcon, cpuStatus))
+		b.WriteString(fmt.Sprintf("%s CPU: — · %s\n\n", cpuIcon, cpuStatus))
 	} else {
 		b.WriteString(trf(tr, "temp_cpu", cpuIcon, cpuTemp, cpuStatus))
 	}
@@ -207,7 +220,7 @@ func getTempText(ctx *AppContext) string {
 		temp, health := readDiskSMART(dev)
 		icon, status := diskTempStatus(ctx, temp, health)
 		if temp < 0 {
-			b.WriteString(fmt.Sprintf("%s %s: N/A — %s\n", icon, dev, status))
+			b.WriteString(fmt.Sprintf("%s %s: — · %s\n", icon, dev, status))
 		} else {
 			b.WriteString(fmt.Sprintf("%s %s: %d°C — %s\n", icon, dev, temp, status))
 		}
@@ -246,7 +259,7 @@ func getTopProcText(ctx *AppContext) string {
 	tr := ctx.Tr
 	procs, err := collectTopProcesses(maxTopProcesses, maxProcNameLen)
 	if err != nil {
-		return fmt.Sprintf("❌ Error fetching processes: %v", err)
+		return trf(tr, "proc_fetch_err", err)
 	}
 	if len(procs) == 0 {
 		return tr("top_none")
@@ -393,44 +406,55 @@ func getHelpText(ctx *AppContext) string {
 	tr := ctx.Tr
 	var b strings.Builder
 	b.WriteString(tr("help_intro"))
-	b.WriteString("\n")
+	line := func(usage, key string) {
+		b.WriteString(usage + " — " + tr(key) + "\n")
+	}
 
 	b.WriteString(tr("help_mon"))
-	b.WriteString(fmt.Sprintf("/status — %s\n", tr("cmd_status_desc")))
-	b.WriteString(fmt.Sprintf("/quick — %s\n", tr("cmd_quick_desc")))
-	b.WriteString(fmt.Sprintf("/temp — %s\n", tr("cmd_temp_desc")))
-	b.WriteString(fmt.Sprintf("/top — %s\n", tr("cmd_top_desc")))
-	b.WriteString(fmt.Sprintf("/sysinfo — %s\n", tr("cmd_sysinfo_desc")))
-	b.WriteString(fmt.Sprintf("/diskpred — %s\n\n", tr("cmd_diskpred_desc")))
-	b.WriteString("\n")
+	line("/status", "cmd_status_desc")
+	line("/quick", "cmd_quick_desc")
+	line("/top", "cmd_top_desc")
+	line("/processes", "cmd_processes_desc")
+	line("/temp", "cmd_temp_desc")
+	line("/sysinfo", "cmd_sysinfo_desc")
+	line("/diskinfo", "cmd_diskinfo_desc")
+	line("/diskpred", "cmd_diskpred_desc")
 
 	b.WriteString(tr("help_docker"))
-	b.WriteString(fmt.Sprintf("/docker — %s\n", tr("cmd_docker_desc")))
-	b.WriteString(fmt.Sprintf("/dstats — %s\n", tr("cmd_dstats_desc")))
-	b.WriteString(fmt.Sprintf("/kill `name` — %s\n", tr("cmd_kill_desc")))
-	b.WriteString(fmt.Sprintf("/logsearch `name` `keyword` — %s\n", tr("cmd_logsearch_desc")))
-	b.WriteString(fmt.Sprintf("/restartdocker — %s\n\n", tr("cmd_restartdocker_desc")))
-	b.WriteString("\n")
+	line("/docker", "cmd_docker_desc")
+	line("/dstats", "cmd_dstats_desc")
+	line("/container `name`", "cmd_container_desc")
+	line("/kill `name`", "cmd_kill_desc")
+	line("/logsearch `name` `keyword`", "cmd_logsearch_desc")
+	line("/restartdocker", "cmd_restartdocker_desc")
 
 	b.WriteString(tr("help_net"))
-	b.WriteString(fmt.Sprintf("/net — %s\n", tr("cmd_net_desc")))
-	b.WriteString(fmt.Sprintf("/speedtest — %s\n\n", tr("cmd_speedtest_desc")))
+	line("/net", "cmd_net_desc")
+	line("/speedtest", "cmd_speedtest_desc")
+	line("/adblock", "cmd_adblock_desc")
+	line("/health", "cmd_health_desc")
+
+	b.WriteString(tr("help_ai"))
+	line("/ask `question`", "cmd_ask_desc")
+	line("/report", "cmd_report_desc")
+	line("/logs", "cmd_logs_desc")
 
 	b.WriteString(tr("help_settings"))
-	b.WriteString(fmt.Sprintf("/settings — *%s*\n", tr("cmd_settings_desc")))
-	b.WriteString(fmt.Sprintf("/report — %s\n", tr("cmd_report_desc")))
-	b.WriteString(fmt.Sprintf("/ping — %s\n", tr("cmd_ping_desc")))
-	b.WriteString(fmt.Sprintf("/version — %s\n", tr("cmd_version_desc")))
-	b.WriteString(fmt.Sprintf("/health — %s\n", tr("cmd_health_desc")))
-	b.WriteString(fmt.Sprintf("/config — %s\n", tr("cmd_config_desc")))
-	b.WriteString(fmt.Sprintf("/configjson — %s\n", tr("cmd_configjson_desc")))
-	b.WriteString(fmt.Sprintf("/configset <json> — %s\n", tr("cmd_configset_desc")))
-	b.WriteString(fmt.Sprintf("/logs — %s\n", tr("cmd_logs_desc")))
-	b.WriteString(fmt.Sprintf("/ask <question> — %s\n", tr("cmd_ask_desc")))
-	b.WriteString(fmt.Sprintf("/update — %s\n", tr("cmd_update_desc")))
-	b.WriteString(fmt.Sprintf("/changelog — %s\n", tr("cmd_changelog_desc")))
-	b.WriteString(fmt.Sprintf("/reboot · /shutdown — %s\n", tr("cmd_power_desc")))
-	b.WriteString(fmt.Sprintf("/reboot force · /forcereboot — %s\n\n", tr("cmd_forcereboot_desc")))
+	line("/settings", "cmd_settings_desc")
+	line("/language", "cmd_language_desc")
+	line("/config", "cmd_config_desc")
+	line("/configjson", "cmd_configjson_desc")
+	line("/configset `json`", "cmd_configset_desc")
+	line("/backup", "cmd_backup_desc")
+	line("/update", "cmd_update_desc")
+	line("/changelog", "cmd_changelog_desc")
+	line("/version", "cmd_version_desc")
+	line("/ping", "cmd_ping_desc")
+	line("/cmd", "cmd_cmd_desc")
+	line("/agy", "cmd_agy_desc")
+	line("/reboot · /shutdown", "cmd_power_desc")
+	line("/reboot force · /forcereboot", "cmd_forcereboot_desc")
+	b.WriteString("\n")
 
 	reportsEnabled, reportInterval, reportTimes := ctx.Settings.GetReportsSettings()
 
@@ -443,7 +467,7 @@ func getHelpText(ctx *AppContext) string {
 		for _, t := range reportTimes {
 			b.WriteString(fmt.Sprintf("%02d:%02d ", t.Hour, t.Minute))
 		}
-		b.WriteString(fmt.Sprintf("\n%s\n", trf(tr, "help_every_days", reportInterval)))
+		b.WriteString(fmt.Sprintf("\n%s\n", trDays(tr, "help_every_day", "help_every_days", reportInterval)))
 	}
 
 	if quiet.Enabled {
@@ -488,7 +512,7 @@ func getPingText(ctx *AppContext) string {
 	b.WriteString("\n\n")
 	b.WriteString(trf(tr, "ping_uptime", format.FormatDuration(uptime)))
 	b.WriteString("\n\n")
-	b.WriteString(trf(tr, "ping_collecting", ready))
+	b.WriteString(trf(tr, "ping_collecting", format.BoolToEmoji(ready)))
 	b.WriteString("\n")
 	b.WriteString(trf(tr, "ping_last_check", now.Format("15:04:05")))
 	b.WriteString("\n\n")
@@ -507,28 +531,27 @@ func getConfigText(ctx *AppContext) string {
 
 	// Reports
 	b.WriteString(tr("cfg_reports"))
-	if c.Reports.Enabled {
-		b.WriteString(trf(tr, "cfg_every_days", c.Reports.IntervalDays))
-		for _, t := range c.Reports.Times {
+	// Settings, not the file: the file only seeds them, the buttons change them.
+	if enabled, interval, times := ctx.Settings.GetReportsSettings(); enabled {
+		b.WriteString(trDays(tr, "cfg_every_day", "cfg_every_days", interval))
+		for _, t := range times {
 			b.WriteString(fmt.Sprintf("%02d:%02d ", t.Hour, t.Minute))
 		}
 		b.WriteString("\n")
 	} else {
-		b.WriteString(tr("cfg_disabled") + "\n")
+		b.WriteString(tr("cfg_disabled"))
 	}
 
 	// Quiet hours
 	b.WriteString(tr("cfg_quiet"))
-	if c.QuietHours.Enabled {
-		b.WriteString(trf(tr, "cfg_quiet_fmt",
-			c.QuietHours.StartHour, c.QuietHours.StartMinute,
-			c.QuietHours.EndHour, c.QuietHours.EndMinute))
+	if q := ctx.Settings.GetQuietHours(); q.Enabled {
+		b.WriteString(trf(tr, "cfg_quiet_fmt", q.Start.Hour, q.Start.Minute, q.End.Hour, q.End.Minute))
 	} else {
 		b.WriteString(tr("cfg_disabled"))
 	}
 
 	// Notifications
-	b.WriteString("\n*Notifications:*\n")
+	b.WriteString(tr("cfg_notifications"))
 	writeNotifLine := func(name string, rc ResourceConfig) {
 		if rc.Enabled {
 			if rc.CriticalThreshold > 0 {
@@ -547,7 +570,7 @@ func getConfigText(ctx *AppContext) string {
 	writeNotifLine("Swap", c.Notifications.Swap)
 	writeNotifLine("SSD", c.Notifications.DiskSSD)
 	for _, mount := range configMounts(c.Notifications.SecondaryDisks) {
-		writeNotifLine("Disk "+diskDisplayName(mount), c.Notifications.SecondaryDisks[mount])
+		writeNotifLine(tr("disk")+" "+diskDisplayName(mount), c.Notifications.SecondaryDisks[mount])
 	}
 	// DiskIO has no critical threshold in the config type.
 	writeNotifLine("I/O", ResourceConfig{Enabled: c.Notifications.DiskIO.Enabled, WarningThreshold: c.Notifications.DiskIO.WarningThreshold})
@@ -556,41 +579,41 @@ func getConfigText(ctx *AppContext) string {
 	// Docker
 	b.WriteString("\n*Docker:*\n")
 	if c.Docker.Watchdog.Enabled {
-		b.WriteString(fmt.Sprintf("  Watchdog: ✅ %dm timeout\n", c.Docker.Watchdog.TimeoutMinutes))
+		b.WriteString(trf(tr, "cfg_wd_timeout", c.Docker.Watchdog.TimeoutMinutes))
 	} else {
 		b.WriteString("  Watchdog: ❌\n")
 	}
-	if c.Docker.WeeklyPrune.Enabled {
-		b.WriteString(fmt.Sprintf("  Prune: ✅ %s @ %02d:00\n",
-			format.TitleCaseWord(c.Docker.WeeklyPrune.Day), c.Docker.WeeklyPrune.Hour))
+	prune := ctx.Settings.GetDockerPrune()
+	if prune.Enabled {
+		b.WriteString(trf(tr, "cfg_prune_on", tr(prune.Day), prune.Hour))
 	} else {
-		b.WriteString("  Prune: ❌\n")
+		b.WriteString(tr("cfg_prune_off"))
 	}
 	if c.Docker.AutoRestartOnRAMCritical.Enabled {
 		// Both thresholds: the RAM one decides whether the tick acts at all, the
 		// container one decides which container. Printing only the first left the
 		// user unable to explain why a container was or was not restarted.
-		b.WriteString(fmt.Sprintf("  Auto-restart: ✅ RAM >%.0f%% · container >%.0f%%\n",
+		b.WriteString(trf(tr, "cfg_autorestart_on",
 			c.Docker.AutoRestartOnRAMCritical.RAMThreshold,
 			heavyContainerMemPercent(c)))
 	} else {
-		b.WriteString("  Auto-restart: ❌\n")
+		b.WriteString(tr("cfg_autorestart_off"))
 	}
 
 	// Network watchdog force reboot
-	b.WriteString("\n*Network Watchdog:*\n")
+	b.WriteString(tr("cfg_net_watchdog"))
 	if c.NetworkWatchdog.Enabled {
 		if c.NetworkWatchdog.ForceRebootOnDown {
-			b.WriteString(fmt.Sprintf("  Force reboot: ✅ after %d min down\n", c.NetworkWatchdog.ForceRebootAfterMins))
+			b.WriteString(trf(tr, "cfg_force_reboot_on", c.NetworkWatchdog.ForceRebootAfterMins))
 		} else {
-			b.WriteString("  Force reboot: ❌\n")
+			b.WriteString(tr("cfg_force_reboot_off"))
 		}
 	} else {
-		b.WriteString("  Enabled: ❌\n")
+		b.WriteString("  ❌ " + tr("disabled") + "\n")
 	}
 
 	// Intervals
-	b.WriteString(fmt.Sprintf("\n*Intervals:* Stats %ds · Monitor %ds",
+	b.WriteString(trf(tr, "cfg_intervals",
 		c.Intervals.StatsSeconds, c.Intervals.MonitorSeconds))
 
 	return b.String()
@@ -629,8 +652,12 @@ func getSysInfoText(ctx *AppContext) string {
 	// CPU info
 	cpuInfo, err := cpu.Info()
 	if err == nil && len(cpuInfo) > 0 {
-		b.WriteString(trf(tr, "sysinfo_cpu", cpuInfo[0].ModelName))
-		b.WriteString(trf(tr, "sysinfo_cores", cpuInfo[0].Cores, len(cpuInfo)))
+		b.WriteString(trf(tr, "sysinfo_cpu", escapeMarkdown(cpuInfo[0].ModelName)))
+		// cpu.Info has one entry per logical CPU on Linux, each reporting the
+		// cores of one socket: ask for the totals instead.
+		physical, _ := cpu.Counts(false)
+		logical, _ := cpu.Counts(true)
+		b.WriteString(trf(tr, "sysinfo_cores", physical, logical))
 		if cpuInfo[0].Mhz > 0 {
 			b.WriteString(trf(tr, "sysinfo_freq", cpuInfo[0].Mhz))
 		}
@@ -654,7 +681,7 @@ func getSysInfoText(ctx *AppContext) string {
 		paths = append(paths, struct {
 			name string
 			path string
-		}{name: "Disk " + diskDisplayName(mount), path: mount})
+		}{name: tr("disk") + " " + diskDisplayName(mount), path: mount})
 	}
 	for _, p := range paths {
 		if p.path == "" {
@@ -662,7 +689,7 @@ func getSysInfoText(ctx *AppContext) string {
 		}
 		d, err := disk.Usage(p.path)
 		if err == nil {
-			b.WriteString(trf(tr, "sysinfo_disk_entry", p.name, p.path, float64(d.Total)/1024/1024/1024))
+			b.WriteString(trf(tr, "sysinfo_disk_entry", p.name, escapeMarkdown(p.path), float64(d.Total)/1024/1024/1024))
 		}
 	}
 

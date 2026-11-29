@@ -254,28 +254,13 @@ func TestTranslationsNoUnknownLanguages(t *testing.T) {
 // TestTranslationsPendingAdoptionIsDefined fails if an entry no longer exists,
 // so the list cannot rot into hiding real dead keys.
 var pendingKeyAdoption = map[string]string{
-	"net_down_reason_gateway":    "internal/app/monitor_network.go:51",
-	"net_down_reason_no_targets": "internal/app/monitor_network.go:62",
-	"net_down_reason_dns":        "internal/app/monitor_network.go:67",
-	"adblock_err_create_req":     "internal/app/handlers_adblock_callback.go:45",
-	"adblock_err_contact":        "internal/app/handlers_adblock_callback.go:56",
-	"docker_container_not_found": "internal/app/docker.go:552",
-	"prune_err_title":            "internal/app/monitor_docker.go:158",
-	"prune_err_timeout":          "internal/app/monitor_docker.go:156",
-	"prune_ok_title":             "internal/app/monitor_docker.go:170",
-	"prune_done_event":           "internal/app/monitor_docker.go:171",
-	"prune_day_invalid":          "internal/app/handlers_callback_routes.go prune_day_",
-	"fmt_period_seconds":         "internal/format/format.go FormatPeriod",
-	"fmt_period_minute":          "internal/format/format.go FormatPeriod",
-	"fmt_period_minutes":         "internal/format/format.go FormatPeriod",
-	"fmt_period_hour":            "internal/format/format.go FormatPeriod",
-	"fmt_period_hours":           "internal/format/format.go FormatPeriod",
-	"fmt_period_day":             "internal/format/format.go FormatPeriod",
-	"fmt_period_days":            "internal/format/format.go FormatPeriod",
-	// Same text as the reportTruncatedNotice constant at reports_schedule.go:34.
-	"report_truncated": "internal/app/reports_schedule.go:34 reportTruncatedNotice",
-	// 3rd %s of the prompt, after the container name and the logs.
-	"docker_ai_prompt": "internal/app/docker.go — pass the language name in English",
+	"fmt_period_seconds": "internal/format/format.go FormatPeriod",
+	"fmt_period_minute":  "internal/format/format.go FormatPeriod",
+	"fmt_period_minutes": "internal/format/format.go FormatPeriod",
+	"fmt_period_hour":    "internal/format/format.go FormatPeriod",
+	"fmt_period_hours":   "internal/format/format.go FormatPeriod",
+	"fmt_period_day":     "internal/format/format.go FormatPeriod",
+	"fmt_period_days":    "internal/format/format.go FormatPeriod",
 }
 
 // TestTranslationsPendingAdoptionIsDefined keeps pendingKeyAdoption honest: an

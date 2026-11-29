@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -115,7 +116,8 @@ func getNextReportTime(ctx *AppContext) (time.Time, TimePoint) {
 		lastReportDate = nowDate.AddDate(0, 0, -intervalDays)
 	}
 
-	daysSinceLast := int(nowDate.Sub(lastReportDate).Hours() / 24)
+	// Rounded: the day of a DST change lasts 23 or 25 hours.
+	daysSinceLast := int(math.Round(nowDate.Sub(lastReportDate).Hours() / 24))
 	if daysSinceLast < 0 {
 		daysSinceLast = intervalDays // force recalculation for clock skew
 	}
@@ -181,7 +183,7 @@ func getNextReportDescription(ctx *AppContext) string {
 	}
 
 	weekdayName := getWeekdayShortName(ctx, int(nextReport.Weekday()))
-	return fmt.Sprintf("%s %02d/%02d %02d:%02d", weekdayName, nextReport.Day(), int(nextReport.Month()), tp.Hour, tp.Minute)
+	return fmt.Sprintf("\n📨 _%s %02d/%02d %02d:%02d_", weekdayName, nextReport.Day(), int(nextReport.Month()), tp.Hour, tp.Minute)
 }
 
 func getWeekdayShortName(ctx *AppContext, weekday int) string {
@@ -254,6 +256,12 @@ func periodicReport(ctx *AppContext, bot BotAPI, runCtx context.Context) {
 			slog.Info("Report woke early (settings/poll), recomputing",
 				"time", nextReport.Format("02/01 15:04"))
 			continue
+		}
+
+		// A poll wake-up can land inside the tolerance. Sending early would stamp
+		// LastReport before the slot, which would then be due a second time.
+		if !sleepWithContext(runCtx, time.Until(nextReport)) {
+			return
 		}
 
 		// Re-read the settings after waking up: the user may have disabled the

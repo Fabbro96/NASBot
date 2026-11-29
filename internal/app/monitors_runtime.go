@@ -122,7 +122,7 @@ func (m *SecondaryDiskMonitor) Check(ctx *AppContext, s *Stats) []MonitorAlert {
 		}
 		if diskCfg.Enabled {
 			if thresholdReached(volStats.Used, diskCfg.CriticalThreshold) {
-				alerts = append(alerts, MonitorAlert{Level: "critical", Key: "disk:" + mountPoint, Message: fmt.Sprintf(ctx.Tr("mon_disk_crit"), mountPoint, volStats.Used)})
+				alerts = append(alerts, MonitorAlert{Level: "critical", Key: "disk:" + mountPoint, Message: fmt.Sprintf(ctx.Tr("mon_disk_crit"), escapeMarkdown(mountPoint), volStats.Used)})
 			} else if thresholdReached(volStats.Used, diskCfg.WarningThreshold) {
 				alerts = append(alerts, MonitorAlert{Level: "warning", Key: "disk:" + mountPoint, Message: fmt.Sprintf(ctx.Tr("mon_disk_high"), mountPoint, volStats.Used)})
 			}
@@ -211,7 +211,8 @@ func monitorAlerts(ctx *AppContext, bot BotAPI, runCtx context.Context) {
 			var allAlerts []MonitorAlert
 
 			for _, m := range monitors {
-				alerts := m.Check(ctx, &s)
+				var alerts []MonitorAlert
+				runGuarded("monitor-alerts", func() { alerts = m.Check(ctx, &s) })
 				allAlerts = append(allAlerts, alerts...)
 				for _, a := range alerts {
 					if a.Level == "critical" {
@@ -231,12 +232,13 @@ func monitorAlerts(ctx *AppContext, bot BotAPI, runCtx context.Context) {
 				m := tgbotapi.NewMessage(cfg.AllowedUserID, msg)
 				m.ParseMode = "Markdown"
 
-				kb := tgbotapi.NewInlineKeyboardMarkup(
-					tgbotapi.NewInlineKeyboardRow(
-						tgbotapi.NewInlineKeyboardButtonData("🤖 "+ctx.Tr("analyze_with_ai"), "ai_analyze_critical"),
-					),
-				)
-				m.ReplyMarkup = kb
+				if cfg.GeminiAPIKey != "" {
+					m.ReplyMarkup = tgbotapi.NewInlineKeyboardMarkup(
+						tgbotapi.NewInlineKeyboardRow(
+							tgbotapi.NewInlineKeyboardButtonData("🤖 "+ctx.Tr("analyze_with_ai"), "ai_analyze_critical"),
+						),
+					)
+				}
 
 				safeSend(bot, m)
 				ctx.Monitor.Mu.Lock()
@@ -258,7 +260,7 @@ func recordMonitorEvents(ctx *AppContext, alerts []MonitorAlert) {
 			continue
 		}
 		// The report history is plain text: strip the Markdown backticks.
-		ctx.State.AddEvent(a.Level, strings.ReplaceAll(a.Message, "`", ""))
+		ctx.State.AddEvent(a.Level, strings.NewReplacer("`", "", "\\", "").Replace(a.Message))
 	}
 }
 
@@ -394,6 +396,21 @@ func statsCollector(ctx *AppContext, runCtx context.Context) {
 			cVal = 0
 		}
 
+		// gopsutil returns nil with its error: an unreadable /proc entry must
+		// cost one reading, not the whole collector.
+		if v == nil {
+			v = &mem.VirtualMemoryStat{}
+		}
+		if sw == nil {
+			sw = &mem.SwapMemoryStat{}
+		}
+		if l == nil {
+			l = &load.AvgStat{}
+		}
+		if h == nil {
+			h = &host.InfoStat{}
+		}
+
 		newStats := Stats{
 			CPU:           cVal,
 			RAM:           v.UsedPercent,
@@ -423,13 +440,13 @@ func statsCollector(ctx *AppContext, runCtx context.Context) {
 		ctx.Stats.Set(newStats)
 	}
 
-	collect()
+	runGuarded("stats-collector", collect)
 	for {
 		select {
 		case <-runCtx.Done():
 			return
 		case <-ticker.C:
-			collect()
+			runGuarded("stats-collector", collect)
 		}
 	}
 }
@@ -559,7 +576,7 @@ func handleTemperature(ctx *AppContext, bot BotAPI, temp float64) {
 			ctx.Monitor.Mu.Unlock()
 		}
 		if eventDue(ctx, "temp") {
-			ctx.State.AddEvent("critical", fmt.Sprintf("CPU temp critical: %.1f°C", temp))
+			ctx.State.AddEvent("critical", fmt.Sprintf(ctx.Tr("ev_temp_crit"), temp))
 		}
 	} else if thresholdReached(temp, cfg.Temperature.WarningThreshold) {
 		if !ctx.IsQuietHours() {
@@ -572,7 +589,7 @@ func handleTemperature(ctx *AppContext, bot BotAPI, temp float64) {
 			ctx.Monitor.Mu.Unlock()
 		}
 		if eventDue(ctx, "temp") {
-			ctx.State.AddEvent("warning", fmt.Sprintf("CPU temp high: %.1f°C", temp))
+			ctx.State.AddEvent("warning", fmt.Sprintf(ctx.Tr("ev_temp_high"), temp))
 		}
 	}
 }
@@ -688,7 +705,7 @@ func checkCriticalContainers(ctx *AppContext, bot BotAPI) {
 				ctx.Monitor.Mu.Unlock()
 			}
 			if eventDue(ctx, "container:"+name) {
-				ctx.State.AddEvent("critical", fmt.Sprintf("Critical container %s down", name))
+				ctx.State.AddEvent("critical", fmt.Sprintf(ctx.Tr("ev_crit_container"), name))
 			}
 		}
 	}

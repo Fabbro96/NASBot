@@ -11,6 +11,56 @@ section per tag, in reverse chronological order. The date is the tag's creation 
 > release <tag>` only requires a section for the tag being released, so those releases are
 > unaffected — but new tags must follow this format.
 
+## v1.9.0 - 2026-11-29
+
+### Security
+- **`/agy` is off by default.** An agent CLI can run anything, so it now needs
+  `shell_command.enabled` and `agy` in `shell_command.allowed_binaries`, like
+  `/cmd`. **Action needed if you use it.**
+- **Release binaries are built with Go 1.27** instead of the end-of-life 1.23.
+- The updater checks every redirect against the GitHub host allowlist.
+- `/logsearch` refuses names that Docker would read as options.
+- The process manager refuses to signal PID 1 and the bot itself.
+- Known credentials are masked in logs before they are sent to Gemini.
+
+### Fixed
+- **Reboot loop during long network outages.** The once-per-outage guard was
+  lost by the reboot itself. It is now persisted.
+- **Thresholds of secondary disks could not be edited**: their buttons never
+  matched a disk. A prefix match could also write to the wrong one.
+- **Settings could not be saved in Docker.** A bind-mounted `config.json`
+  cannot be replaced by rename; it is now rewritten in place.
+- **State was lost when the container was recreated**: Compose mounts `./var`.
+- **Refresh turned a message into raw markup** when nothing had changed.
+- **Reports could be sent twice** when the scheduler woke just before the slot,
+  and the interval was off by one day across a DST change.
+- **The update confirmation was never sent**, or claimed an update that had
+  not happened.
+- Long messages are split by Telegram's real limit and keep code blocks intact.
+- Container AI analysis sent a broken prompt; release notes longer than a
+  message could not be shown; `/backup` ignored `NASBOT_CONFIG`.
+- `/config` showed the schedule of the file instead of the active one.
+- "Restart Docker" works from the container image.
+- A panic no longer stops a watchdog, the statistics or the alerts for good.
+- A failed reboot or shutdown command is reported instead of ignored.
+- `NaN` is no longer a valid threshold; temperature accepts up to 120 °C.
+
+### Changed
+- **Gemini models:** `gemini-3.5-flash-lite`, `gemini-3.8-flash`,
+  `gemini-4-hydrogen`, then `gemini-flash-latest`. Answers split in parts are
+  joined, reasoning is hidden, blocked or truncated answers say why, and a
+  rejected key stops the chain at once.
+- **Translations:** every screen, alert and report event is localized in all six
+  languages; wrong, swapped and mixed-language strings corrected.
+- **Interface:** no doubled button icons, clearer thresholds and settings
+  layout, localized uptimes, complete `/help`.
+- GitHub Actions and Go modules updated within the supported Go range.
+
+### Added
+- `gemini_models` overrides the model list.
+- Quiet hours and the prune hour can be edited from `/settings`.
+- Report and Settings buttons on the dashboard, and more commands in the menu.
+
 ## v1.8.1 - 2026-10-19
 
 ### Fixed

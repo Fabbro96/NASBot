@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
 	"nasbot/internal/cmdexec"
 	"nasbot/internal/format"
+	"nasbot/pkg/model"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
@@ -56,7 +58,7 @@ func (c *AskCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Message, arg
 		return
 	}
 
-	modelName := defaultGeminiModel
+	modelName := geminiModel(ctx)
 	loadingText := fmt.Sprintf("⏳ %s\n_(%s)_", ctx.Tr("ask_analyzing"), modelName)
 	loadingMsg := tgbotapi.NewMessage(msg.Chat.ID, loadingText)
 	loadingMsg.ParseMode = "Markdown"
@@ -78,7 +80,7 @@ func (c *AskCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Message, arg
 		return
 	}
 
-	prompt := trf(ctx.Tr, "ask_prompt", question, logs)
+	prompt := trf(ctx.Tr, "ask_prompt", question, model.SanitizeSecrets(logs)) + "\n\n" + ctx.Tr("ai_answer_language")
 
 	analysis, err := callGeminiWithFallback(ctx, prompt, func(model string) {
 		newText := fmt.Sprintf("⏳ %s\n_(%s)_", ctx.Tr("ask_analyzing"), model)
@@ -87,7 +89,7 @@ func (c *AskCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Message, arg
 		safeSend(bot, edit)
 	})
 	if err != nil {
-		errText := fmt.Sprintf("❌ %s\n\n_Error: %v_", ctx.Tr("ask_error"), sanitizeErr(err))
+		errText := fmt.Sprintf("❌ %s\n\n`%s`", ctx.Tr("ask_error"), codeText(sanitizeErr(err).Error()))
 		if sentMsg.MessageID != 0 {
 			editMessage(bot, msg.Chat.ID, sentMsg.MessageID, errText, nil)
 			return
@@ -139,7 +141,7 @@ func (c *UpdateCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Message, 
 		return
 	}
 
-	text := trf(ctx.Tr, "update_available_confirm", rel.Tag, rel.Changelog)
+	text := trf(ctx.Tr, "update_available_confirm", rel.Tag, changelogText(rel.Changelog))
 	kb := tgbotapi.NewInlineKeyboardMarkup(
 		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("yes"), "update_apply_latest"),
@@ -157,6 +159,26 @@ func (c *UpdateCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Message, 
 }
 func (c *UpdateCmd) Description() string { return "Download latest GitHub release and restart NASBot" }
 
+// maxChangelogRunes keeps release notes inside one Telegram message.
+const maxChangelogRunes = 3000
+
+var (
+	reMDBold   = regexp.MustCompile(`\*\*([^*\n]+)\*\*`)
+	reMDHeader = regexp.MustCompile(`(?m)^#{1,6}\s+(.*?)\s*$`)
+	reMDBullet = regexp.MustCompile(`(?m)^(\s*)[*-]\s+`)
+)
+
+// changelogText renders GitHub release notes safely in Telegram: the markup is
+// dropped rather than translated, because one unbalanced marker (a snake_case
+// name is enough) would cost the formatting of the whole message.
+func changelogText(body string) string {
+	body = reMDHeader.ReplaceAllString(strings.ReplaceAll(body, "\r", ""), "▸ $1")
+	body = reMDBold.ReplaceAllString(body, "$1")
+	body = reMDBullet.ReplaceAllString(body, "$1• ")
+	body = strings.ReplaceAll(body, "`", "'")
+	return escapeMarkdown(format.Truncate(strings.TrimSpace(body), maxChangelogRunes))
+}
+
 type ChangelogCmd struct{}
 
 func (c *ChangelogCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Message, args string) {
@@ -167,7 +189,7 @@ func (c *ChangelogCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Messag
 	}
 
 	title := trf(ctx.Tr, "changelog_title", rel.Tag)
-	text := fmt.Sprintf("%s\n\n%s\n\n[Release Page](%s)", title, rel.Changelog, rel.URL)
+	text := fmt.Sprintf("%s\n\n%s\n\n[%s](%s)", title, changelogText(rel.Changelog), ctx.Tr("release_page"), rel.URL)
 	sendMarkdown(bot, msg.Chat.ID, text)
 }
 func (c *ChangelogCmd) Description() string { return "Show the latest release changelog" }
@@ -175,6 +197,15 @@ func (c *ChangelogCmd) Description() string { return "Show the latest release ch
 type AgyCmd struct{}
 
 func (c *AgyCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Message, args string) {
+	// An agent CLI runs whatever it decides to run, so it sits behind the same
+	// opt-in gate as /cmd.
+	if gate := readShellCommandGate(cfg(ctx)); !gate.enabled {
+		sendMarkdown(bot, msg.Chat.ID, ctx.Tr("cmd_disabled"))
+		return
+	} else if !gate.allows("agy") {
+		sendMarkdown(bot, msg.Chat.ID, trf(ctx.Tr, "cmd_not_allowed", "agy", gate.allowlistDisplay()))
+		return
+	}
 	cmdArgs := strings.TrimSpace(args)
 	slog.Info("Executing agy command via NASBot", "arg_count", len(strings.Fields(cmdArgs)), "user_id", userIDOf(msg))
 	var execArgs []string
@@ -479,7 +510,7 @@ func displayCommandLine(argv []string) string {
 func commandOutput(out []byte, err error, maxChars int) string {
 	outputStr := strings.TrimSpace(string(out))
 	if err != nil && outputStr == "" {
-		outputStr = fmt.Sprintf("❌ Error: %v", sanitizeErr(err))
+		outputStr = fmt.Sprintf("❌ %v", sanitizeErr(err))
 	}
 	if maxChars <= 0 {
 		maxChars = maxCmdOutputChars

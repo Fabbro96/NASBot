@@ -17,7 +17,12 @@ type BotState struct {
 	AutoRestarts        map[string][]time.Time `json:"auto_restarts"`
 	ReportEvents        []ReportEvent          `json:"report_events,omitempty"`
 	LastReleaseNotified string                 `json:"last_release_notified,omitempty"`
-	Language            string                 `json:"language"`
+	// LastRunVersion is the version that ran last, to announce a completed update.
+	LastRunVersion string `json:"last_run_version,omitempty"`
+	// NetRebootDone survives the reboot it describes: without it an outage longer
+	// than the timeout would reboot the NAS over and over.
+	NetRebootDone bool   `json:"net_reboot_done,omitempty"`
+	Language      string `json:"language"`
 
 	// Deprecated: Migrating to new reports configuration.
 	//
@@ -74,6 +79,7 @@ func loadState(ctx *AppContext) {
 	ctx.State.Mu.Lock()
 	ctx.State.LastReport = state.LastReportTime
 	ctx.State.LastReleaseNotified = state.LastReleaseNotified
+	ctx.State.LastRunVersion = state.LastRunVersion
 	if len(state.ReportEvents) > 100 {
 		ctx.State.ReportEvents = append([]ReportEvent{}, state.ReportEvents[len(state.ReportEvents)-100:]...)
 	} else if len(state.ReportEvents) > 0 {
@@ -89,6 +95,7 @@ func loadState(ctx *AppContext) {
 
 	ctx.Monitor.Mu.Lock()
 	ctx.Monitor.Healthchecks = state.Healthchecks
+	ctx.Monitor.NetForceRebootTriggered = state.NetRebootDone
 	ctx.Monitor.Mu.Unlock()
 
 	// Settings go through the accessors: each one takes the write lock exactly
@@ -188,6 +195,7 @@ func saveState(ctx *AppContext) {
 	ctx.State.Mu.Lock()
 	lastReport := ctx.State.LastReport
 	lastReleaseNotified := ctx.State.LastReleaseNotified
+	lastRunVersion := ctx.State.LastRunVersion
 	ctx.State.Mu.Unlock()
 	reportEvents := ctx.State.GetEvents()
 
@@ -202,6 +210,7 @@ func saveState(ctx *AppContext) {
 
 	ctx.Monitor.Mu.Lock()
 	healthchecks := ctx.Monitor.Healthchecks
+	netRebootDone := ctx.Monitor.NetForceRebootTriggered
 	if len(ctx.Monitor.Healthchecks.DowntimeEvents) > 0 {
 		downtimeCopy := make([]DowntimeLog, len(ctx.Monitor.Healthchecks.DowntimeEvents))
 		copy(downtimeCopy, ctx.Monitor.Healthchecks.DowntimeEvents)
@@ -226,6 +235,8 @@ func saveState(ctx *AppContext) {
 		AutoRestarts:        autoRestarts,
 		ReportEvents:        reportEvents,
 		LastReleaseNotified: lastReleaseNotified,
+		LastRunVersion:      lastRunVersion,
+		NetRebootDone:       netRebootDone,
 		Language:            language,
 		ReportsEnabled:      &reportsEnabled,
 		ReportInterval:      reportInterval,

@@ -1,9 +1,11 @@
 package model
 
 type Config struct {
-	BotToken           string                `json:"bot_token"`
-	AllowedUserID      int64                 `json:"allowed_user_id"`
-	GeminiAPIKey       string                `json:"gemini_api_key"`
+	BotToken      string `json:"bot_token"`
+	AllowedUserID int64  `json:"allowed_user_id"`
+	GeminiAPIKey  string `json:"gemini_api_key"`
+	// GeminiModels overrides the built-in model fallback chain. Empty = built-in.
+	GeminiModels       []string              `json:"gemini_models,omitempty"`
 	Paths              PathsConfig           `json:"paths"`
 	Timezone           string                `json:"timezone"`
 	Reports            ReportsConfig         `json:"reports"`
