@@ -73,7 +73,7 @@ func fetchSystemContextForAI() string {
 	cancel2()
 	if err == nil {
 		sb.WriteString("Recent Syslog:\n")
-		sb.WriteString(pmodel.SanitizeSecrets(string(outSyslog)))
+		sb.WriteString(pmodel.SanitizeLog(string(outSyslog)))
 		sb.WriteString("\n\n")
 	}
 

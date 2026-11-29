@@ -21,7 +21,8 @@ section per tag, in reverse chronological order. The date is the tag's creation 
 - The updater checks every redirect against the GitHub host allowlist.
 - `/logsearch` refuses names that Docker would read as options.
 - The process manager refuses to signal PID 1 and the bot itself.
-- Known credentials are masked in logs before they are sent to Gemini.
+- Credentials are masked in logs, before any truncation, when they are shown in
+  chat or sent to Gemini.
 
 ### Fixed
 - **Reboot loop during long network outages.** The once-per-outage guard was

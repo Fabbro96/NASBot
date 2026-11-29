@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	pmodel "nasbot/pkg/model"
 )
 
 const (
@@ -98,7 +100,7 @@ func generateAIReport(ctx *AppContext, events []ReportEvent, onModelChange func(
 	eventsInfo := fmt.Sprintf("%d events recorded:\n", len(events))
 	loc := ctx.State.TimeLocation
 	for _, e := range events {
-		eventsInfo += fmt.Sprintf("- [%s] %s: %s\n", e.Time.In(loc).Format("15:04"), e.Type, e.Message)
+		eventsInfo += fmt.Sprintf("- [%s] %s: %s\n", e.Time.In(loc).Format("15:04"), e.Type, pmodel.SanitizeLog(e.Message))
 	}
 	sysContext.WriteString(fmt.Sprintf("Events:\n%s", eventsInfo))
 

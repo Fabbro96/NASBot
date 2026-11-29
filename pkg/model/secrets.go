@@ -37,6 +37,23 @@ func SanitizeSecrets(text string) string {
 	})
 }
 
+// secretInLog matches the credentials that show up in system and container logs,
+// beyond the URL forms above: authorization headers, bare bot tokens, Google API
+// keys and key=value or "key": "value" pairs.
+var secretInLog = regexp.MustCompile(
+	`(?i)((?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:(?:bearer|basic|token)\s+)?)[^\s"',;]+` +
+		`|(\bbearer\s+)[a-z0-9._~+/=-]{8,}` +
+		`|\b\d{6,12}:[a-z0-9_-]{30,}` +
+		`|\bAIza[a-z0-9_-]{30,}` +
+		`|((?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s"',;&]+)`)
+
+// SanitizeLog masks credentials in log text that is about to leave the NAS. It
+// must run on the whole text, before any truncation: a cut can drop the prefix
+// that identifies the secret and leave the secret itself behind.
+func SanitizeLog(text string) string {
+	return secretInLog.ReplaceAllString(SanitizeSecrets(text), "${1}${2}${3}[redacted]")
+}
+
 // SanitizeErr returns err with any credential masked, keeping the original in
 // the chain so errors.Is/errors.As keep working.
 func SanitizeErr(err error) error {

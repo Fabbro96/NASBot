@@ -804,7 +804,7 @@ func showContainerLogs(ctx *AppContext, bot BotAPI, chatID int64, msgID int, ref
 	if err != nil {
 		text = fmt.Sprintf(ctx.Tr("docker_logs_err"), sanitizeErr(err))
 	} else {
-		logs := codeText(strings.ToValidUTF8(string(out), ""))
+		logs := codeText(strings.ToValidUTF8(pmodel.SanitizeLog(string(out)), ""))
 		if len(logs) > 3500 {
 			logs = strings.ToValidUTF8(logs[len(logs)-3500:], "")
 		}
@@ -863,7 +863,7 @@ func showContainerAIAnalysis(ctx *AppContext, bot BotAPI, chatID int64, msgID in
 		return
 	}
 
-	logs := strings.ToValidUTF8(pmodel.SanitizeSecrets(string(out)), "")
+	logs := strings.ToValidUTF8(pmodel.SanitizeLog(string(out)), "")
 	if strings.TrimSpace(logs) == "" {
 		kb := tgbotapi.NewInlineKeyboardMarkup(
 			tgbotapi.NewInlineKeyboardRow(
