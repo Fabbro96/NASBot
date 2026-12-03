@@ -147,6 +147,17 @@ func smartctlArgv(args ...string) []string {
 // monitor cadence because SMARTMonitor runs in series with the CPU/RAM checks.
 const smartctlTimeout = 8 * time.Second
 
+// smartHealthStandby is the health readDiskSMART reports for a disk that is
+// spun down: no data was read, and the disk was deliberately not woken.
+const smartHealthStandby = "STANDBY"
+
+// smartSaysStandby reports whether smartctl skipped the device because of
+// "-n standby" ("Device is in STANDBY mode" / "SLEEP mode").
+func smartSaysStandby(out []byte) bool {
+	s := string(out)
+	return strings.Contains(s, "is in STANDBY mode") || strings.Contains(s, "is in SLEEP mode")
+}
+
 // readDiskSMART reads disk SMART data
 func readDiskSMART(device string) (temp int, health string) {
 	temp = -1
@@ -154,9 +165,14 @@ func readDiskSMART(device string) (temp int, health string) {
 
 	// Use separate contexts for sequential commands to avoid timeout overlaps
 	ctxA, cancelA := context.WithTimeout(context.Background(), smartctlTimeout)
-	argvA := smartctlArgv("-A", "/dev/"+device)
+	// "-n standby": a spun-down disk is not woken up just to read it. smartctl
+	// then exits 2 and says so; the disk is reported as STANDBY.
+	argvA := smartctlArgv("-n", "standby", "-A", "/dev/"+device)
 	outA, attrErr := runCommandStdout(ctxA, argvA[0], argvA[1:]...)
 	cancelA()
+	if smartSaysStandby(outA) {
+		return -1, smartHealthStandby
+	}
 
 	for _, line := range strings.Split(string(outA), "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -191,7 +207,7 @@ func readDiskSMART(device string) (temp int, health string) {
 	}
 
 	ctxH, cancelH := context.WithTimeout(context.Background(), smartctlTimeout)
-	argvH := smartctlArgv("-H", "/dev/"+device)
+	argvH := smartctlArgv("-n", "standby", "-H", "/dev/"+device)
 	outH, healthErr := runCommandStdout(ctxH, argvH[0], argvH[1:]...)
 	cancelH()
 
@@ -205,6 +221,10 @@ func readDiskSMART(device string) (temp int, health string) {
 		}
 	}
 
+	if smartSaysStandby(outH) {
+		// Spun down between the two reads.
+		return temp, smartHealthStandby
+	}
 	if failed {
 		health = "FAILED!"
 	} else if passed {

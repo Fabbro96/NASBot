@@ -129,6 +129,8 @@ Create a bot with [@BotFather](https://t.me/BotFather), get your numeric user ID
 
 Every other field has a default. Language, reports, quiet hours, thresholds, prune schedule and backup recipient can be changed from `/settings`; any other non-locked field with `/configset`.
 
+`notifications.smart.devices` follows the disks that are detected and is rewritten when one is plugged in or removed. To keep a disk out of SMART monitoring, list it in `notifications.smart.excluded_devices` (for example `["sdc"]`): removing it from `devices` alone is undone at the next sync. A spun-down disk is not woken to be read; `/temp` shows it as in standby.
+
 | Variable | Purpose |
 |:--|:--|
 | `NASBOT_CONFIG` | Path of `config.json` |

@@ -475,6 +475,7 @@ var translationsDE = map[string]string{
 	"net_public_unavailable":       "nicht verfügbar (%v)",
 	"report_truncated":             "_... Bericht gekürzt_",
 	"temp_status_unknown":          "unbekannt",
+	"temp_disk_standby":            "im Standby",
 	"ai_answer_language":           "Antworte auf Deutsch.",
 	"report_no_events":             "- Keine nennenswerten Ereignisse aufgezeichnet.",
 	"release_page":                 "Release-Seite",

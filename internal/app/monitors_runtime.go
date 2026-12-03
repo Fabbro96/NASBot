@@ -154,9 +154,19 @@ func (m *SMARTMonitor) Check(ctx *AppContext, s *Stats) []MonitorAlert {
 		// tenuto in questo punto: ctx.Monitor.Mu è stato rilasciato sopra.
 		syncSMARTDevicesPeriodic(ctx)
 
+		ctx.Monitor.Mu.Lock()
+		prevCache := ctx.Monitor.SmartCache
+		ctx.Monitor.Mu.Unlock()
 		newCache := make(map[string]model.SmartResult)
 		for _, dev := range getSmartDevices(ctx) {
 			temp, health := readDiskSMART(dev)
+			// A disk in standby was not read: a failure seen at its last read
+			// must keep alerting instead of disappearing while it sleeps.
+			if health == smartHealthStandby {
+				if prev, ok := prevCache[dev]; ok && strings.Contains(strings.ToUpper(prev.Health), "FAIL") {
+					health = prev.Health
+				}
+			}
 			newCache[dev] = model.SmartResult{Temp: temp, Health: health}
 		}
 		ctx.Monitor.Mu.Lock()

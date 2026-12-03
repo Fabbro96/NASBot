@@ -116,6 +116,25 @@ func smartDevicesEqual(a, b []string) bool {
 	return slices.Equal(sortedNormalizedNameList(a), sortedNormalizedNameList(b))
 }
 
+// withoutExcludedDevices toglie dalla detection i dischi che l'operatore ha
+// escluso in notifications.smart.excluded_devices.
+func withoutExcludedDevices(detected, excluded []string) []string {
+	if len(excluded) == 0 {
+		return detected
+	}
+	skip := make(map[string]bool, len(excluded))
+	for _, d := range normalizeStringList(excluded) {
+		skip[strings.TrimPrefix(d, "/dev/")] = true
+	}
+	out := make([]string, 0, len(detected))
+	for _, d := range detected {
+		if !skip[d] {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 // syncSMARTDevicesAtBoot allinea notifications.smart.devices con i dischi
 // realmente presenti, una volta all'avvio.
 //
@@ -129,7 +148,7 @@ func syncSMARTDevicesAtBoot(c *Config) []string {
 	if c == nil || !c.Notifications.SMART.Enabled {
 		return nil
 	}
-	detected := detectSmartDevices(smartSysfsRoot)
+	detected := withoutExcludedDevices(detectSmartDevices(smartSysfsRoot), c.Notifications.SMART.ExcludedDevices)
 	if len(detected) == 0 {
 		return nil
 	}
@@ -159,7 +178,7 @@ func syncSMARTDevicesPeriodic(ctx *AppContext) {
 	if cfg == nil || !cfg.Notifications.SMART.Enabled {
 		return
 	}
-	detected := detectSmartDevices(smartSysfsRoot)
+	detected := withoutExcludedDevices(detectSmartDevices(smartSysfsRoot), cfg.Notifications.SMART.ExcludedDevices)
 	if len(detected) == 0 {
 		return
 	}

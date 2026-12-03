@@ -151,6 +151,7 @@ func TestProcessKernelLinesNoDeadlockOnNonOOM(t *testing.T) {
 // and nothing else. A threshold lowered to 2, or a comparison changed to `>`, is
 // invisible to a test that only checks the threshold itself.
 func TestHandleOOMLoopRebootsOnlyAtThreshold(t *testing.T) {
+	pinHostUptime(t, 24*time.Hour)
 	ctx := newTestAppContext()
 	b := &fakeBot{}
 	runner := installRecorder(t)
@@ -201,6 +202,7 @@ func TestHandleOOMLoopRebootsOnlyAtThreshold(t *testing.T) {
 // single burst cannot reboot the host repeatedly. Without the reset, the reboot
 // command is queued again on the very next kill.
 func TestHandleOOMLoopResetsAfterReboot(t *testing.T) {
+	pinHostUptime(t, 24*time.Hour)
 	ctx := newTestAppContext()
 	b := &fakeBot{}
 	runner := installRecorder(t)
@@ -283,5 +285,34 @@ func TestHandleOOMLoopPrunesOutOfOrderSamples(t *testing.T) {
 	}
 	if runs := runner.Runs(); len(runs) != 0 {
 		t.Fatalf("a single kill executed %v", runs)
+	}
+}
+
+// pinHostUptime makes the reboot boot-grace deterministic: the real uptime of
+// the machine running the tests must not decide whether a reboot fires.
+func pinHostUptime(t *testing.T, up time.Duration) {
+	t.Helper()
+	prev := hostUptime
+	hostUptime = func() (uint64, error) { return uint64(up / time.Second), nil }
+	t.Cleanup(func() { hostUptime = prev })
+}
+
+// TestHandleOOMLoopSkipsRebootRightAfterBoot pins the boot grace: an OOM loop
+// in the first minutes after boot does not reboot again.
+func TestHandleOOMLoopSkipsRebootRightAfterBoot(t *testing.T) {
+	pinHostUptime(t, 5*time.Minute)
+	ctx := newTestAppContext()
+	b := &fakeBot{}
+	runner := installRecorder(t)
+
+	for i := 0; i < oomLoopThreshold; i++ {
+		handleOOMLoop(ctx, b)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if runs := runner.Runs(); len(runs) != 0 {
+		t.Fatalf("reboot must be skipped 5 minutes after boot, got %v", runs)
+	}
+	if len(b.sent) != 0 {
+		t.Errorf("no reboot warning must be sent when the reboot is skipped, got %d", len(b.sent))
 	}
 }

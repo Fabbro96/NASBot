@@ -469,3 +469,11 @@ func TestCollectTopProcesses_NameWithSpaces(t *testing.T) {
 		}
 	}
 }
+
+func TestDiskTempStatusStandby(t *testing.T) {
+	ctx := &AppContext{Settings: &model.UserSettings{Language: "en"}}
+	icon, status := diskTempStatus(ctx, -1, "STANDBY")
+	if icon != "💤" || status == "" {
+		t.Fatalf("standby shown as (%q, %q)", icon, status)
+	}
+}
