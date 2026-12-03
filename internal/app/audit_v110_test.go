@@ -247,3 +247,70 @@ func TestCanAutoRestartSpacing(t *testing.T) {
 		t.Fatal("a container restarted 20 minutes ago may be restarted")
 	}
 }
+
+// TestReadDiskSMARTStandby pins "-n standby": a spun-down disk is reported as
+// STANDBY (not UNKNOWN) and shown as such, without being read.
+func TestReadDiskSMARTStandby(t *testing.T) {
+	restore := setCommandRunner(mockRunner{
+		exists: true,
+		out:    []byte("smartctl 7.4\nDevice is in STANDBY mode, exit(2)\n"),
+		err:    errors.New("exit status 2"),
+	})
+	defer restore()
+
+	temp, health := readDiskSMART("sda")
+	if health != smartHealthStandby || temp != -1 {
+		t.Fatalf("got (%d, %q), want (-1, STANDBY)", temp, health)
+	}
+}
+
+func TestWithoutExcludedDevices(t *testing.T) {
+	got := withoutExcludedDevices([]string{"sda", "sdb", "sdc"}, []string{"/dev/sdb", " sdc "})
+	if len(got) != 1 || got[0] != "sda" {
+		t.Fatalf("got %v, want [sda]", got)
+	}
+	if got := withoutExcludedDevices([]string{"sda"}, nil); len(got) != 1 {
+		t.Fatalf("no exclusion must keep everything, got %v", got)
+	}
+}
+
+// TestThresholdPatchTouchesOnlyOneMount pins the race fix: the patch for a
+// disk threshold carries only that mount, so deepMerge leaves the others as
+// they are in the file instead of restoring them from a stale snapshot.
+func TestThresholdPatchTouchesOnlyOneMount(t *testing.T) {
+	cfg := &Config{}
+	cfg.Notifications.SecondaryDisks = map[string]ResourceConfig{
+		"/mnt/a": {Enabled: true, WarningThreshold: 80, CriticalThreshold: 90},
+		"/mnt/b": {Enabled: true, WarningThreshold: 70, CriticalThreshold: 85},
+	}
+	patch := thresholdPatch(cfg, "disk:/mnt/a", "/mnt/a", "w", 75)
+	disks := patch["notifications"].(map[string]interface{})["secondary_disks"].(map[string]interface{})
+	if len(disks) != 1 {
+		t.Fatalf("patch must carry only the touched mount, got %v", disks)
+	}
+	node := disks["/mnt/a"].(map[string]interface{})
+	if len(node) != 1 || node["warning_threshold"] != 75.0 {
+		t.Fatalf("patch must carry only the touched field, got %v", node)
+	}
+
+	// The file meanwhile got a newer value for /mnt/b: it must survive.
+	file := map[string]interface{}{"notifications": map[string]interface{}{"secondary_disks": map[string]interface{}{
+		"/mnt/a": map[string]interface{}{"enabled": true, "warning_threshold": 80.0, "critical_threshold": 90.0},
+		"/mnt/b": map[string]interface{}{"enabled": true, "warning_threshold": 60.0, "critical_threshold": 85.0},
+	}}}
+	deepMerge(file, patch)
+	got := file["notifications"].(map[string]interface{})["secondary_disks"].(map[string]interface{})
+	if got["/mnt/b"].(map[string]interface{})["warning_threshold"] != 60.0 {
+		t.Fatal("a concurrent edit on another mount was overwritten")
+	}
+	if got["/mnt/a"].(map[string]interface{})["critical_threshold"] != 90.0 {
+		t.Fatal("untouched fields of the edited mount were lost")
+	}
+
+	// A mount not yet in the config gets its runtime defaults.
+	patch = thresholdPatch(cfg, "disk:/mnt/new", "/mnt/new", "c", 97)
+	node = patch["notifications"].(map[string]interface{})["secondary_disks"].(map[string]interface{})["/mnt/new"].(map[string]interface{})
+	if node["warning_threshold"] != 90.0 || node["critical_threshold"] != 97.0 || node["enabled"] != true {
+		t.Fatalf("new mount defaults wrong: %v", node)
+	}
+}

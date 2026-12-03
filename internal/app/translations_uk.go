@@ -475,6 +475,7 @@ var translationsUK = map[string]string{
 	"net_public_unavailable":       "недоступно (%v)",
 	"report_truncated":             "_... звіт обрізано_",
 	"temp_status_unknown":          "невідомо",
+	"temp_disk_standby":            "у режимі очікування",
 	"ai_answer_language":           "Відповідай українською мовою.",
 	"report_no_events":             "- Значущих подій не зафіксовано.",
 	"release_page":                 "Сторінка випуску",

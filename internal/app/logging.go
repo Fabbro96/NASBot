@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -53,34 +54,62 @@ func setupLogger() {
 	setupLoggerLocked(true)
 }
 
-func setupLoggerLocked(announce bool) {
-	if persistentLogFile != nil {
-		_ = persistentLogFile.Sync()
-		_ = persistentLogFile.Close()
-		persistentLogFile = nil
-	}
+// persistentLogWriter is the single writer the slog handler is built on. It
+// owns the log file: the prune swaps the file under w.mu, so a line logged by
+// another goroutine while the log is rewritten is either copied into the new
+// file or written to it, never sent to a closed descriptor.
+type persistentLogWriter struct {
+	mu   sync.Mutex
+	file *os.File
+}
 
+var logWriter = &persistentLogWriter{}
+
+func (w *persistentLogWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, _ = os.Stdout.Write(p)
+	if w.file != nil {
+		_, _ = w.file.Write(p)
+	}
+	return len(p), nil
+}
+
+// swap installs f as the log file and closes the previous one. The caller
+// holds w.mu.
+func (w *persistentLogWriter) swapLocked(f *os.File) {
+	if w.file != nil {
+		_ = w.file.Sync()
+		_ = w.file.Close()
+	}
+	w.file = f
+	persistentLogFile = f
+}
+
+func openPersistentLog(path string) *os.File {
+	ensureParentDir(path)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return nil
+	}
+	return f
+}
+
+func setupLoggerLocked(announce bool) {
 	logPath := defaultPersistentLogPath()
 	persistentLogPath = logPath
-	ensureParentDir(logPath)
+	logFile := openPersistentLog(logPath)
 
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if err != nil {
-		logFile = nil
-	}
+	logWriter.mu.Lock()
+	logWriter.swapLocked(logFile)
+	logWriter.mu.Unlock()
 
 	opts := &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 		// AddSource: true, // Uncomment to see file/line numbers in logs (optional)
 	}
 
-	var out io.Writer = os.Stdout
-	if logFile != nil {
-		persistentLogFile = logFile
-		out = io.MultiWriter(os.Stdout, logFile)
-	}
-
-	handler := slog.NewTextHandler(out, opts)
+	handler := slog.NewTextHandler(logWriter, opts)
 	logger := slog.New(handler).With("app", "nasbot")
 	slog.SetDefault(logger)
 
@@ -100,12 +129,9 @@ func closeLogger() {
 }
 
 func closeLoggerLocked() {
-	if persistentLogFile == nil {
-		return
-	}
-	_ = persistentLogFile.Sync()
-	_ = persistentLogFile.Close()
-	persistentLogFile = nil
+	logWriter.mu.Lock()
+	logWriter.swapLocked(nil)
+	logWriter.mu.Unlock()
 }
 
 func prunePersistentLogsAfterReport(ctx *AppContext) {
@@ -179,6 +205,15 @@ func reportLogRetentionDuration(ctx *AppContext) time.Duration {
 	return time.Duration(days) * 24 * time.Hour
 }
 
+// prunePersistentLogsOlderThan rewrites the log without the lines older than
+// retention, and then, if it is still above maxPersistentLogBytes, without the
+// oldest lines until it fits in half of that: an age-only prune removed nothing
+// when more than the limit was logged inside the retention window, so the file
+// kept growing and was rewritten in full every 30 minutes.
+//
+// The live file stays open while the copy is built. Only the final step (copy
+// the lines appended meanwhile, rename, reopen) runs under the writer lock, so
+// no line logged during the prune is lost.
 func prunePersistentLogsOlderThan(retention time.Duration) error {
 	cutoff := time.Now().Add(-retention)
 
@@ -191,9 +226,6 @@ func prunePersistentLogsOlderThan(retention time.Duration) error {
 		persistentLogPath = logPath
 	}
 
-	closeLoggerLocked()
-	defer setupLoggerLocked(false)
-
 	in, err := os.Open(logPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -204,50 +236,104 @@ func prunePersistentLogsOlderThan(retention time.Duration) error {
 	defer in.Close()
 
 	tmpPath := logPath + ".tmp"
-	out, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	out, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0600)
 	if err != nil {
 		return err
 	}
+	fail := func(err error) error {
+		_ = out.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
 
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
+	reader := bufio.NewReaderSize(in, 64*1024)
 	writer := bufio.NewWriter(out)
-
-	for scanner.Scan() {
-		line := scanner.Text()
-		if ts, ok := extractLogTimestamp(line); ok && ts.Before(cutoff) {
-			continue
-		}
-		if _, err := writer.WriteString(line + "\n"); err != nil {
-			_ = out.Close()
-			_ = os.Remove(tmpPath)
-			return err
-		}
+	if err := copyLogLines(reader, writer, cutoff); err != nil {
+		return fail(err)
 	}
-
-	if err := scanner.Err(); err != nil {
-		_ = out.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-
 	if err := writer.Flush(); err != nil {
-		_ = out.Close()
-		_ = os.Remove(tmpPath)
-		return err
+		return fail(err)
+	}
+	if err := trimLogToSize(out, maxPersistentLogBytes/2); err != nil {
+		return fail(err)
 	}
 
+	logWriter.mu.Lock()
+	defer logWriter.mu.Unlock()
+
+	// Lines appended to the live file since the copy reached EOF: same inode,
+	// so the reader simply continues.
+	if _, err := out.Seek(0, io.SeekEnd); err != nil {
+		return fail(err)
+	}
+	if _, err := io.Copy(out, reader); err != nil {
+		return fail(err)
+	}
 	if err := out.Close(); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
 	}
-
 	if err := os.Rename(tmpPath, logPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
 	}
-
+	logWriter.swapLocked(openPersistentLog(logPath))
 	return nil
+}
+
+// copyLogLines copies the lines of r that are not older than cutoff. Lines
+// without a parseable timestamp are kept. A line is read whole whatever its
+// length (bufio.Scanner used to fail the whole prune on a line over 2MB).
+func copyLogLines(r *bufio.Reader, w *bufio.Writer, cutoff time.Time) error {
+	for {
+		line, err := r.ReadString('\n')
+		if len(line) > 0 {
+			if !strings.HasSuffix(line, "\n") {
+				// Partial last line: a writer is mid-line. Keep it, the tail
+				// copy under the writer lock appends the rest.
+				if _, werr := w.WriteString(line); werr != nil {
+					return werr
+				}
+				return nil
+			}
+			if ts, ok := extractLogTimestamp(line); !ok || !ts.Before(cutoff) {
+				if _, werr := w.WriteString(line); werr != nil {
+					return werr
+				}
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// trimLogToSize drops the oldest lines of f until it is at most keep bytes,
+// cutting at a line boundary. f is left positioned anywhere.
+func trimLogToSize(f *os.File, keep int64) error {
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	size := info.Size()
+	if size <= 2*keep {
+		return nil
+	}
+	buf := make([]byte, keep)
+	if _, err := f.ReadAt(buf, size-keep); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if i := bytes.IndexByte(buf, '\n'); i >= 0 {
+		buf = buf[i+1:]
+	}
+	if err := f.Truncate(0); err != nil {
+		return err
+	}
+	_, err = f.WriteAt(buf, 0)
+	return err
 }
 
 func extractLogTimestamp(line string) (time.Time, bool) {
