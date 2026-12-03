@@ -273,6 +273,12 @@ func canAutoRestart(ctx *AppContext, containerName string) bool {
 		if t.After(cutoff) {
 			count++
 		}
+		// A container that was just restarted is still warming up and RAM
+		// has not settled: without a spacing the 10s tick spent the whole
+		// hourly budget on the same container within a minute.
+		if time.Since(t) < autoRestartMinSpacing {
+			return false
+		}
 	}
 
 	maxRestarts := ctx.Cfg().Docker.AutoRestartOnRAMCritical.MaxRestartsPerHour
@@ -282,6 +288,10 @@ func canAutoRestart(ctx *AppContext, containerName string) bool {
 
 	return count < maxRestarts
 }
+
+// autoRestartMinSpacing is the minimum time between two automatic restarts of
+// the same container.
+const autoRestartMinSpacing = 10 * time.Minute
 
 // recordAutoRestart records an auto-restart
 func recordAutoRestart(ctx *AppContext, containerName string) {

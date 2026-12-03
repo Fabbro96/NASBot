@@ -36,8 +36,9 @@ var smartBootSyncAtLoad = !testing.Testing()
 // mapper, sr è il cdrom, fd il floppy, md il software raid, nbd il network
 // block device e pmem la memoria persistente. Nessuno di questi espone
 // attributi SMART, e metterli nella lista significa un ciclo di smartctl ogni
-// 10 minuti che fallisce sempre.
-var smartExcludedPrefixes = []string{"loop", "ram", "zram", "dm-", "sr", "fd", "md", "nbd", "pmem"}
+// 10 minuti che fallisce sempre. mmcblk (SD/eMMC), vd (virtio) e zd (zvol ZFS)
+// non hanno SMART leggibile da smartctl.
+var smartExcludedPrefixes = []string{"loop", "ram", "zram", "dm-", "sr", "fd", "md", "nbd", "pmem", "mmcblk", "vd", "zd"}
 
 // smartROMType è il valore di /sys/block/<dev>/device/type che identifica un
 // device TYPE_ROM (cdrom). Alcuni driver espongono il disco ottico con un nome

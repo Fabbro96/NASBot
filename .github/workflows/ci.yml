@@ -7,11 +7,12 @@ on:
     paths-ignore:
       - "**/*.md"
       - ".github/rulesets/**"
-  # No paths-ignore here. main-protection.json requires five checks
-  # (Secret Scan, Build & Test minimum/latest Go, Dependency Review,
-  # CodeQL Analysis (go)) with strict_required_status_checks_policy. If a docs
-  # only PR skips this workflow, none of those contexts is ever reported and
-  # the PR stays "Expected - Waiting for status to be reported" forever.
+  # No paths-ignore here. main-protection.json requires seven checks
+  # (Secret Scan, ShellCheck, Build & Test minimum/latest Go, Deadlock & Race
+  # (minimum Go), Dependency Review, CodeQL Analysis (go)); four of them
+  # (Secret Scan, ShellCheck, both Build & Test) come from this workflow. If a
+  # docs-only PR skipped it, those contexts would never be reported and the PR
+  # would stay "Expected - Waiting for status to be reported" forever.
   pull_request:
   workflow_dispatch:
 

@@ -12,7 +12,8 @@ rest of this guide, note two facts that the naive "flags win" story gets wrong:
 2. **A `nasbot.config.local` is only read when you pass `--config`.** The scripts
    source `common.sh`, which auto-loads the config file, and then immediately
    re-initialise their own variables from the environment, throwing the file's values
-   away. Only `--config` brings them back.
+   away. Only `--config` brings them back. Exceptions: `VERSION` and `RSYNC_OPTS`
+   fall back to the auto-loaded value.
 
 Everything below is written against the scripts as they are today. If a key is listed
 here, some script reads it; keys that used to be documented but were never read have
@@ -206,7 +207,8 @@ the source runner they fall through to `usage` and exit without doing anything.
 ## Removed Keys
 
 `nasbot.config.template` used to promise 45 keys. **35 of them were removed** because no
-script reads them; the 11 that remain are the ones documented above.
+script reads them; the 10 that remain, plus `VERSION` (added later), are the 11
+documented above.
 
 Nothing at all reads these 23, as a file key or as an environment variable:
 
@@ -231,7 +233,7 @@ entirely:
   `critical_threshold`, `deep_scan_paths`, `exclude_patterns`.
 - **Updates.** Configured with the `update` section of `config.json`
   (`auto_apply`, `check_interval_hours`), not with shell keys. See
-  [docs/RUNTIME.md](docs/RUNTIME.md) for the two conflicting defaults.
+  [docs/RUNTIME.md](docs/RUNTIME.md) (default `auto_apply: false`).
 
 ## Common Use Cases
 
@@ -329,7 +331,7 @@ array of `common.sh`. Variables a script reads directly are always honoured:
 # Read by package_runtime.sh / deploy_runtime_rsync.sh
 export NASBOT_BUILD_ARCH="arm64"
 export NASBOT_PACKAGE_OUT_DIR="./dist/arm"
-export NASBOT_VERSION="v1.6.2"
+export NASBOT_VERSION="v1.10.0"
 export NASBOT_BINARY_NAME="nasbot"
 export NASBOT_INCLUDE_EXAMPLE_CONFIG="true"
 export NASBOT_INCLUDE_README_RUNTIME="true"

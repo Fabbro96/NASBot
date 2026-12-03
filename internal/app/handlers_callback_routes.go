@@ -411,8 +411,13 @@ func handleSettingsCallback(ctx *AppContext, bot BotAPI, chatID int64, msgID int
 	if strings.HasPrefix(data, "report_toggle_day_") {
 		var day int
 		if _, err := fmt.Sscanf(data, "report_toggle_day_%d", &day); err == nil && day >= 0 && day <= 6 {
-			ctx.Settings.ToggleReportDay(day)
-			saveState(ctx)
+			// Untoggling the last selected day would empty ReportDays, which
+			// means interval mode: the schedule would silently switch from
+			// "on these days" to "every N days". Keep the day instead.
+			if days := ctx.Settings.GetReportsDays(); !(len(days) == 1 && days[0] == day) {
+				ctx.Settings.ToggleReportDay(day)
+				saveState(ctx)
+			}
 			text, kb := getReportSettingsText(ctx)
 			editMessage(bot, chatID, msgID, text, &kb)
 		}
@@ -421,7 +426,10 @@ func handleSettingsCallback(ctx *AppContext, bot BotAPI, chatID int64, msgID int
 	if data == "report_interval_inc" || data == "report_interval_dec" {
 		_, interval, _ := ctx.Settings.GetReportsSettings()
 		if data == "report_interval_inc" {
-			interval++
+			// Same ceiling as sanitizeConfig's interval_days clamp.
+			if interval < maxReportIntervalDays {
+				interval++
+			}
 		} else if interval > 1 {
 			interval--
 		}
@@ -439,8 +447,13 @@ func handleSettingsCallback(ctx *AppContext, bot BotAPI, chatID int64, msgID int
 	if strings.HasPrefix(data, "report_del_time_") {
 		var idx int
 		if _, err := fmt.Sscanf(data, "report_del_time_%d", &idx); err == nil {
-			ctx.Settings.RemoveReportTime(idx)
-			saveState(ctx)
+			// Removing the last time would leave reports enabled with an empty
+			// schedule (no report for a year), and an empty ReportTimes is not
+			// even persisted: the config defaults came back on restart.
+			if _, _, times := ctx.Settings.GetReportsSettings(); len(times) > 1 {
+				ctx.Settings.RemoveReportTime(idx)
+				saveState(ctx)
+			}
 			text, kb := getReportSettingsText(ctx)
 			editMessage(bot, chatID, msgID, text, &kb)
 		}
@@ -644,3 +657,6 @@ func handleProcRefresh(ctx *AppContext, bot BotAPI, chatID int64, msgID int, _ *
 	editProcessMenu(bot, chatID, msgID, ctx)
 	return true
 }
+
+// maxReportIntervalDays bounds the report interval set from the UI.
+const maxReportIntervalDays = 365

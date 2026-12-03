@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ type BotState struct {
 	AutoRestarts        map[string][]time.Time `json:"auto_restarts"`
 	ReportEvents        []ReportEvent          `json:"report_events,omitempty"`
 	LastReleaseNotified string                 `json:"last_release_notified,omitempty"`
+	LastReleaseApplied  string                 `json:"last_release_applied,omitempty"`
 	// LastRunVersion is the version that ran last, to announce a completed update.
 	LastRunVersion string `json:"last_run_version,omitempty"`
 	// NetRebootDone survives the reboot it describes: without it an outage longer
@@ -72,13 +74,24 @@ func loadState(ctx *AppContext) {
 	}
 	var state BotState
 	if err := json.Unmarshal(data, &state); err != nil {
-		slog.Warn("State load error", "err", err)
+		// Set the corrupt file aside: the next saveState would otherwise
+		// replace it with defaults and destroy what is left to recover.
+		backup := fmt.Sprintf("%s.corrupt-%d", statePath, time.Now().Unix())
+		if renameErr := os.Rename(statePath, backup); renameErr != nil {
+			slog.Error("State file is corrupt and could not be set aside, starting from defaults",
+				"path", statePath, "err", err, "rename_err", renameErr)
+		} else {
+			slog.Error("State file is corrupt, moved aside and starting from defaults",
+				"path", statePath, "backup", backup, "err", err)
+		}
 		return
 	}
+	sanitizeLoadedState(&state)
 
 	ctx.State.Mu.Lock()
 	ctx.State.LastReport = state.LastReportTime
 	ctx.State.LastReleaseNotified = state.LastReleaseNotified
+	ctx.State.LastReleaseApplied = state.LastReleaseApplied
 	ctx.State.LastRunVersion = state.LastRunVersion
 	if len(state.ReportEvents) > 100 {
 		ctx.State.ReportEvents = append([]ReportEvent{}, state.ReportEvents[len(state.ReportEvents)-100:]...)
@@ -195,6 +208,7 @@ func saveState(ctx *AppContext) {
 	ctx.State.Mu.Lock()
 	lastReport := ctx.State.LastReport
 	lastReleaseNotified := ctx.State.LastReleaseNotified
+	lastReleaseApplied := ctx.State.LastReleaseApplied
 	lastRunVersion := ctx.State.LastRunVersion
 	ctx.State.Mu.Unlock()
 	reportEvents := ctx.State.GetEvents()
@@ -235,6 +249,7 @@ func saveState(ctx *AppContext) {
 		AutoRestarts:        autoRestarts,
 		ReportEvents:        reportEvents,
 		LastReleaseNotified: lastReleaseNotified,
+		LastReleaseApplied:  lastReleaseApplied,
 		LastRunVersion:      lastRunVersion,
 		NetRebootDone:       netRebootDone,
 		Language:            language,
@@ -301,4 +316,53 @@ func saveState(ctx *AppContext) {
 	if err := os.Rename(tmpPath, statePath); err != nil {
 		slog.Error("State save error (rename)", "err", err)
 	}
+}
+
+// sanitizeLoadedState clamps the schedule fields of a state file to valid
+// ranges. config.json goes through sanitizeConfig, but state.json overrides it
+// at boot and used to be trusted verbatim: a hand-edited or old file with hour
+// 25 or day 9 reached the scheduler and the quiet-hours check as is.
+func sanitizeLoadedState(state *BotState) {
+	if len(state.ReportTimes) > 0 {
+		valid := make([]TimePoint, 0, len(state.ReportTimes))
+		for _, tp := range state.ReportTimes {
+			if tp.Hour >= 0 && tp.Hour <= 23 && tp.Minute >= 0 && tp.Minute <= 59 {
+				valid = append(valid, tp)
+			} else {
+				slog.Warn("State carries an invalid report time, dropped", "hour", tp.Hour, "minute", tp.Minute)
+			}
+		}
+		state.ReportTimes = valid
+	}
+	if len(state.ReportDays) > 0 {
+		valid := make([]int, 0, len(state.ReportDays))
+		for _, d := range state.ReportDays {
+			if d >= 0 && d <= 6 {
+				valid = append(valid, d)
+			}
+		}
+		state.ReportDays = valid
+	}
+	if state.ReportInterval > maxReportIntervalDays {
+		state.ReportInterval = maxReportIntervalDays
+	}
+	state.QuietStartHour = clampRange(state.QuietStartHour, 0, 23)
+	state.QuietEndHour = clampRange(state.QuietEndHour, 0, 23)
+	state.QuietStartMinute = clampRange(state.QuietStartMinute, 0, 59)
+	state.QuietEndMinute = clampRange(state.QuietEndMinute, 0, 59)
+	if state.QuietStartHour == state.QuietEndHour && state.QuietStartMinute == state.QuietEndMinute {
+		// An empty window: the same rule sanitizeConfig applies.
+		state.QuietHoursEnabled = false
+	}
+	state.DockerPruneHour = clampRange(state.DockerPruneHour, 0, 23)
+}
+
+func clampRange(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }

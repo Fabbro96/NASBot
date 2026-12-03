@@ -115,10 +115,12 @@ func checkDiskMounts(ctx *AppContext, bot BotAPI) {
 	// Update snapshot and clean up stale cooldown entries
 	ctx.Monitor.Mu.Lock()
 	ctx.Monitor.DiskMountsSnapshot = currentMounts
-	// Purge cooldown entries for mounts no longer present
-	for mount := range ctx.Monitor.DiskMountAlertCooldown {
-		if _, exists := currentMounts[mount]; !exists {
-			delete(ctx.Monitor.DiskMountAlertCooldown, mount)
+	// Purge expired cooldown slots: an expired slot no longer suppresses
+	// anything, and dropping only those keeps the map bounded without
+	// cancelling the slot a "removed" alert stamped in this very pass.
+	for key, last := range ctx.Monitor.DiskMountAlertCooldown {
+		if time.Since(last) >= diskErrorAlertCooldown {
+			delete(ctx.Monitor.DiskMountAlertCooldown, key)
 		}
 	}
 	ctx.Monitor.Mu.Unlock()
@@ -275,32 +277,46 @@ func formatContainerList(ctx *AppContext, affected []string) string {
 	return "`" + strings.Join(display, "`, `") + "`" + suffix
 }
 
-// takeDiskAlertCooldown reports whether the mount may raise an alert now, and
-// consumes the cooldown slot when it may.
+// Disk alert kinds: each one has its own cooldown slot per mount.
+const (
+	diskAlertRemoved     = "removed"
+	diskAlertAdded       = "added"
+	diskAlertReconnected = "reconnected"
+	diskAlertIOError     = "io"
+)
+
+// diskAlertKey is the DiskMountAlertCooldown key for one kind of alert on one
+// mount.
+func diskAlertKey(kind, mount string) string { return kind + "|" + mount }
+
+// takeDiskAlertCooldown reports whether the mount may raise an alert of this
+// kind now, and consumes the cooldown slot when it may.
 //
-// All the disk alert handlers go through this, including "disk added": a
-// remove/add flap is one event, not two. Previously only handleDiskIOError
-// consulted DiskMountAlertCooldown, so a USB disk flapping twice a minute
-// produced two Telegram messages per flap, each one preceded by a `docker ps`
-// with a 5s timeout. quietHours suppresses the messages but still lets the
-// mount be tracked, which is the same rule the temperature, RAM and
-// critical-container paths follow.
-func takeDiskAlertCooldown(ctx *AppContext, mount string, quietHoursAllowed bool) bool {
+// The slot is per kind: a flapping USB disk sends at most one "removed" and one
+// "added" per cooldown window, while the recovery after a removal and an I/O
+// error are never swallowed by the cooldown of a different event. A single
+// per-mount slot used to drop the "disk is back" message right after "disk
+// removed", leaving the user believing the disk was still gone.
+// quietHours suppresses the messages but still lets the mount be tracked,
+// which is the same rule the temperature, RAM and critical-container paths
+// follow.
+func takeDiskAlertCooldown(ctx *AppContext, kind, mount string, quietHoursAllowed bool) bool {
 	if quietHoursAllowed && ctx.IsQuietHours() {
 		return false
 	}
+	key := diskAlertKey(kind, mount)
 	ctx.Monitor.Mu.Lock()
 	defer ctx.Monitor.Mu.Unlock()
-	if last, ok := ctx.Monitor.DiskMountAlertCooldown[mount]; ok && time.Since(last) < diskErrorAlertCooldown {
+	if last, ok := ctx.Monitor.DiskMountAlertCooldown[key]; ok && time.Since(last) < diskErrorAlertCooldown {
 		return false
 	}
-	ctx.Monitor.DiskMountAlertCooldown[mount] = time.Now()
+	ctx.Monitor.DiskMountAlertCooldown[key] = time.Now()
 	return true
 }
 
 // handleDiskRemoved notifies the user when a disk is unmounted or disconnected
 func handleDiskRemoved(ctx *AppContext, bot BotAPI, mount string, oldInfo DiskMountInfo) {
-	if !takeDiskAlertCooldown(ctx, mount, true) {
+	if !takeDiskAlertCooldown(ctx, diskAlertRemoved, mount, true) {
 		slog.Debug("Disk unmount alert suppressed (cooldown or quiet hours)", "mount", mount)
 		return
 	}
@@ -329,9 +345,7 @@ func handleDiskRemoved(ctx *AppContext, bot BotAPI, mount string, oldInfo DiskMo
 
 // handleDiskAdded notifies the user when a new disk is mounted
 func handleDiskAdded(ctx *AppContext, bot BotAPI, mount string, info DiskMountInfo) {
-	// Shares the cooldown with handleDiskRemoved: a remove/add flap is one
-	// event, and the removal alert already told the user the disk went away.
-	if !takeDiskAlertCooldown(ctx, mount, true) {
+	if !takeDiskAlertCooldown(ctx, diskAlertAdded, mount, true) {
 		slog.Debug("Disk added alert suppressed (cooldown or quiet hours)", "mount", mount)
 		return
 	}
@@ -365,7 +379,7 @@ func handleDiskAdded(ctx *AppContext, bot BotAPI, mount string, info DiskMountIn
 
 // handleDiskReconnected notifies the user of a device node change (e.g. sda1 -> sdb1)
 func handleDiskReconnected(ctx *AppContext, bot BotAPI, mount string, oldInfo, newInfo DiskMountInfo) {
-	if !takeDiskAlertCooldown(ctx, mount, true) {
+	if !takeDiskAlertCooldown(ctx, diskAlertReconnected, mount, true) {
 		slog.Debug("Disk reconnect alert suppressed (cooldown or quiet hours)", "mount", mount)
 		return
 	}
@@ -390,7 +404,8 @@ func handleDiskReconnected(ctx *AppContext, bot BotAPI, mount string, oldInfo, n
 
 // handleDiskIOError notifies the user when a mount encounters I/O errors
 func handleDiskIOError(ctx *AppContext, bot BotAPI, mount string, info DiskMountInfo) {
-	if !takeDiskAlertCooldown(ctx, mount, false) {
+	if !takeDiskAlertCooldown(ctx, diskAlertIOError, mount, false) {
+		slog.Warn("Disk I/O error alert suppressed by cooldown", "mount", mount, "error", info.ErrorMsg)
 		return
 	}
 
@@ -419,7 +434,7 @@ func getContainersUsingMount(ctx *AppContext, mountpoint string) []string {
 	c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	out, err := runCommandOutput(c, "docker", "ps", "--format", "{{.Names}}\t{{.Mounts}}")
+	out, err := runCommandOutput(c, "docker", "ps", "--no-trunc", "--format", "{{.Names}}\t{{.Mounts}}")
 	if err != nil {
 		return nil
 	}

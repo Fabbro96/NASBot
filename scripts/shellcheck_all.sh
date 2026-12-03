@@ -12,6 +12,8 @@ if ! command -v shellcheck >/dev/null 2>&1; then
 fi
 
 mapfile -t shell_files < <(find . -type f -name "*.sh" -not -path "./.git/*" | sort)
+# Git hooks have no .sh extension but are Bash scripts too.
+mapfile -t -O "${#shell_files[@]}" shell_files < <(find ./.githooks -maxdepth 1 -type f | sort)
 
 if [[ ${#shell_files[@]} -eq 0 ]]; then
   echo "No shell scripts found."

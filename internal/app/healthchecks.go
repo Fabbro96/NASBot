@@ -323,15 +323,25 @@ func pingHealthchecks(appCtx *AppContext, bot BotAPI, runCtx context.Context) {
 	}
 	resp, err := appCtx.HTTP.Do(req)
 	if err != nil {
+		// Shutdown cancelled the ping: that says nothing about the network.
+		if runCtx.Err() != nil {
+			return
+		}
 		recordHealthcheckFailure(appCtx, bot, fmt.Sprintf("network error: %v", redactPingURLIn(sanitizeErr(err).Error(), pingURL)))
 		return
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		recordHealthcheckSuccess(appCtx, bot)
-	} else {
+	case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests:
+		// The service answered: the NAS is online and the problem is on the
+		// healthchecks side. Counting it as downtime could force-reboot a
+		// healthy machine during a provider outage.
+		slog.Warn("Healthchecks service error, not counted as downtime", "status", resp.StatusCode)
+	default:
 		recordHealthcheckFailure(appCtx, bot, fmt.Sprintf("HTTP %d", resp.StatusCode))
 	}
 }
@@ -806,19 +816,13 @@ func handleHealthCallback(ctx *AppContext, bot BotAPI, query *tgbotapi.CallbackQ
 
 		// Show analysis
 		result := fmt.Sprintf("🤖 *%s*\n\n%s", ctx.Tr("health_ai_title"), analysis)
-		edit := tgbotapi.NewEditMessageText(chatID, msgID, result)
-		edit.ParseMode = "Markdown"
 		keyboard := tgbotapi.NewInlineKeyboardMarkup(
 			tgbotapi.NewInlineKeyboardRow(
 				tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("back"), "health_refresh"),
 			),
 		)
-		edit.ReplyMarkup = &keyboard
-		if _, sendErr := bot.Send(edit); sendErr != nil {
-			slog.Error("Error sending AI analysis (Markdown)", "err", sanitizeErr(sendErr))
-			edit.ParseMode = ""
-			safeSend(bot, edit)
-		}
+		// editMessage splits past the 4096-char limit (see showContainerAIAnalysis).
+		editMessage(bot, chatID, msgID, result, &keyboard)
 
 	case "health_clear":
 		ctx.Monitor.Mu.Lock()

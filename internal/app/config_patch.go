@@ -17,6 +17,10 @@ type ConfigPatchResult struct {
 	Corrected []string
 	// Applied reports whether at least one key was written.
 	Applied bool
+	// Touched lists the dotted paths of every key that was written, sections
+	// and leaves alike (e.g. "quiet_hours", "quiet_hours.start_hour"), so the
+	// caller can push live settings that are seeded from the config.
+	Touched []string
 }
 
 // lockedConfigPaths are the keys /configset must never write. bot_token and
@@ -70,6 +74,12 @@ func applyConfigPatch(patch map[string]interface{}) (ConfigPatchResult, error) {
 		return result, nil
 	}
 
+	// Collected before the merge: deepMerge and fillMissingConfigFields may
+	// share and fill the patch's sub-maps, which would report every default
+	// field as touched.
+	touched := collectPatchPaths(allowed, "")
+	sort.Strings(touched)
+
 	// Merge patch
 	deepMerge(configMap, allowed)
 	fillMissingConfigFields(configMap)
@@ -87,6 +97,7 @@ func applyConfigPatch(patch map[string]interface{}) (ConfigPatchResult, error) {
 
 	result.Corrected = corrected
 	result.Applied = true
+	result.Touched = touched
 	return result, nil
 }
 
@@ -102,7 +113,10 @@ func filterPatchKeys(patch map[string]interface{}, prefix string) (map[string]in
 			path = prefix + "." + k
 		}
 
-		if _, locked := lockedConfigPaths[path]; locked {
+		// A literal dotted key ("shell_command.enabled") is not a field: it
+		// would be merged verbatim, ignored by the decoder, kept in the file and
+		// reported as applied.
+		if strings.Contains(k, ".") || isLockedConfigPath(path) {
 			ignored = append(ignored, path)
 			continue
 		}
@@ -259,5 +273,121 @@ func deepMerge(dest, src map[string]interface{}) {
 			}
 		}
 		dest[k] = v
+	}
+}
+
+// isLockedConfigPath reports whether path is a locked key or lies below one.
+func isLockedConfigPath(path string) bool {
+	for locked := range lockedConfigPaths {
+		if path == locked || strings.HasPrefix(path, locked+".") {
+			return true
+		}
+	}
+	return false
+}
+
+// collectPatchPaths returns the dotted path of every key in patch, recursing
+// into sections.
+func collectPatchPaths(patch map[string]interface{}, prefix string) []string {
+	var out []string
+	for k, v := range patch {
+		path := k
+		if prefix != "" {
+			path = prefix + "." + k
+		}
+		out = append(out, path)
+		if sub, ok := v.(map[string]interface{}); ok {
+			out = append(out, collectPatchPaths(sub, path)...)
+		}
+	}
+	return out
+}
+
+// syncSettingsFromConfig pushes the config values a /configset patch wrote
+// into the live settings. Quiet hours, the report schedule and the weekly prune
+// are driven by ctx.Settings, which the config only seeds at start-up, and
+// state.json overrides at the next boot: without this sync the patch was
+// reported as applied but changed nothing, and was lost on restart.
+// Only the touched fields are copied, so a setting changed from the UI and a
+// patch on a sibling field do not overwrite each other.
+func syncSettingsFromConfig(ctx *AppContext, touched []string) {
+	cfg := ctx.Cfg()
+	if cfg == nil || len(touched) == 0 {
+		return
+	}
+	t := make(map[string]bool, len(touched))
+	for _, p := range touched {
+		t[p] = true
+	}
+	touches := func(section string, fields ...string) bool {
+		for _, f := range fields {
+			if t[section+"."+f] {
+				return true
+			}
+		}
+		return false
+	}
+	changed := false
+
+	if touches("quiet_hours", "enabled", "start_hour", "start_minute", "end_hour", "end_minute") {
+		q := ctx.Settings.GetQuietHours()
+		qc := cfg.QuietHours
+		if t["quiet_hours.enabled"] {
+			q.Enabled = qc.Enabled
+		}
+		if t["quiet_hours.start_hour"] || t["quiet_hours.start_minute"] {
+			q.Start = TimePoint{Hour: qc.StartHour, Minute: qc.StartMinute}
+		}
+		if t["quiet_hours.end_hour"] || t["quiet_hours.end_minute"] {
+			q.End = TimePoint{Hour: qc.EndHour, Minute: qc.EndMinute}
+		}
+		// An empty window never applies: the sanitizer disables it in the
+		// config, and the live setting must agree. A window that is merely
+		// disabled in config.json does not override one enabled from the UI
+		// unless the patch touched "enabled" itself.
+		if q.Start == q.End {
+			q.Enabled = false
+		}
+		ctx.Settings.SetQuietHours(q)
+		changed = true
+	}
+
+	if touches("reports", "enabled", "interval_days", "times") {
+		enabled, interval, times := ctx.Settings.GetReportsSettings()
+		if t["reports.enabled"] {
+			enabled = cfg.Reports.Enabled
+		}
+		if t["reports.interval_days"] && cfg.Reports.IntervalDays > 0 {
+			interval = cfg.Reports.IntervalDays
+		}
+		if t["reports.times"] {
+			times = make([]TimePoint, 0, len(cfg.Reports.Times))
+			for _, tc := range cfg.Reports.Times {
+				times = append(times, TimePoint{Hour: tc.Hour, Minute: tc.Minute})
+			}
+		}
+		// SetReportsSettings also wakes the report scheduler.
+		ctx.Settings.SetReportsSettings(enabled, interval, times)
+		changed = true
+	}
+
+	if touches("docker.weekly_prune", "enabled", "day", "hour") {
+		p := ctx.Settings.GetDockerPrune()
+		pc := cfg.Docker.WeeklyPrune
+		if t["docker.weekly_prune.enabled"] {
+			p.Enabled = pc.Enabled
+		}
+		if t["docker.weekly_prune.day"] && pc.Day != "" {
+			p.Day = pc.Day
+		}
+		if t["docker.weekly_prune.hour"] {
+			p.Hour = pc.Hour
+		}
+		ctx.Settings.SetDockerPrune(p)
+		changed = true
+	}
+
+	if changed {
+		saveState(ctx)
 	}
 }

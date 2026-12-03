@@ -142,13 +142,18 @@ func smartctlArgv(args ...string) []string {
 	return append([]string{"sudo", "-n", "smartctl"}, args...)
 }
 
+// smartctlTimeout covers a typical HDD spin-up: with 2s the read was killed
+// after waking the disk anyway, and reported UNKNOWN. It stays well under the
+// monitor cadence because SMARTMonitor runs in series with the CPU/RAM checks.
+const smartctlTimeout = 8 * time.Second
+
 // readDiskSMART reads disk SMART data
 func readDiskSMART(device string) (temp int, health string) {
 	temp = -1
 	health = "UNKNOWN"
 
 	// Use separate contexts for sequential commands to avoid timeout overlaps
-	ctxA, cancelA := context.WithTimeout(context.Background(), 2*time.Second)
+	ctxA, cancelA := context.WithTimeout(context.Background(), smartctlTimeout)
 	argvA := smartctlArgv("-A", "/dev/"+device)
 	outA, attrErr := runCommandStdout(ctxA, argvA[0], argvA[1:]...)
 	cancelA()
@@ -185,7 +190,7 @@ func readDiskSMART(device string) (temp int, health string) {
 		}
 	}
 
-	ctxH, cancelH := context.WithTimeout(context.Background(), 2*time.Second)
+	ctxH, cancelH := context.WithTimeout(context.Background(), smartctlTimeout)
 	argvH := smartctlArgv("-H", "/dev/"+device)
 	outH, healthErr := runCommandStdout(ctxH, argvH[0], argvH[1:]...)
 	cancelH()

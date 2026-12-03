@@ -149,6 +149,7 @@ var translationsDE = map[string]string{
 	"ping_ok":                      "Alle Systeme betriebsbereit",
 	"ping_not_ready":               "Statistiken noch nicht bereit",
 	"update_completed":             "\n\n✅ *Bot aktualisiert!*\n`%s` → `%s`",
+	"update_not_installed":         "\n\n⚠️ *Update nicht installiert*\n`%s` wurde heruntergeladen, aber der Bot läuft noch mit `%s`. Erneut mit /update versuchen.",
 	"update_check_failed":          "❌ Update-Prüfung fehlgeschlagen: %v",
 	"update_none":                  "✅ Keine Aktualisierungen verfügbar. Aktuelle Version: *%s*",
 	"update_downloading":           "⏳ Lade Update %s (%s) herunter...",

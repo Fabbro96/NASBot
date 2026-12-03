@@ -443,3 +443,29 @@ func TestGetStatusTextMarksHotResources(t *testing.T) {
 		t.Errorf("a CPU past the critical threshold must be flagged:\n%s", text)
 	}
 }
+
+// TestCollectTopProcesses_NameWithSpaces pins the right-anchored parse: comm
+// may contain spaces, and splitting left to right put a word of the name in
+// the CPU column and the CPU value in the MEM column.
+func TestCollectTopProcesses_NameWithSpaces(t *testing.T) {
+	BindRuntime(RuntimeDeps{
+		RunCommandOutput: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			return []byte("  PID COMMAND         %CPU %MEM\n 4242 Web Content     12.5  3.1\n    7 nginx            0.3  0.2\n"), nil
+		},
+	})
+	t.Cleanup(func() { BindRuntime(RuntimeDeps{}) })
+
+	procs, err := collectTopProcesses(5, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []psProcess{{"4242", "Web Content", "12.5", "3.1"}, {"7", "nginx", "0.3", "0.2"}}
+	if len(procs) != len(want) {
+		t.Fatalf("got %+v", procs)
+	}
+	for i := range want {
+		if procs[i] != want[i] {
+			t.Errorf("row %d = %+v, want %+v", i, procs[i], want[i])
+		}
+	}
+}

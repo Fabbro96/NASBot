@@ -7,9 +7,9 @@
 #     flag given before it. Put --config first, flags after.
 #   * Without --config this file is auto-loaded by scripts/common.sh and then
 #     discarded for the keys the scripts re-initialise from the environment
-#     (BUILD_ARCH, PACKAGE_OUT_DIR, VERSION, BINARY_NAME, INCLUDE_*,
-#     ADDITIONAL_FILES). Environment variables (NASBOT_*) are the reliable way to
-#     override those.
+#     (BUILD_ARCH, PACKAGE_OUT_DIR, BINARY_NAME, INCLUDE_*, ADDITIONAL_FILES).
+#     VERSION and RSYNC_OPTS are the exception: they fall back to the auto-loaded
+#     value. Environment variables (NASBOT_*) are the reliable way to override.
 #   * Only the keys below are read by a script. Keys that used to be listed here
 #     (GO_VERSION, BUILD_FLAGS, DEPLOY_USER/HOST, USE_RSYNC, WATCHDOG_*,
 #     UPDATE_CHECK_INTERVAL, RESTART_SCRIPT, AUTO_APPLY_RELEASES, CACHE_DIR,

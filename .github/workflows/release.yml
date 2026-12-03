@@ -221,7 +221,8 @@ jobs:
           tags: |
             type=semver,pattern={{version}},value=${{ needs.build.outputs.tag }}
             type=semver,pattern={{major}}.{{minor}},value=${{ needs.build.outputs.tag }}
-            type=raw,value=latest
+            # Prerelease tags (v1.2.3-rc1) must not move :latest.
+            type=raw,value=latest,enable=${{ !contains(needs.build.outputs.tag, '-') }}
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v7

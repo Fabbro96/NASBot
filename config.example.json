@@ -8,16 +8,11 @@
   "timezone": "Europe/Rome",
   "reports": {
     "enabled": true,
-    "morning": {
-      "enabled": true,
-      "hour": 7,
-      "minute": 30
-    },
-    "evening": {
-      "enabled": true,
-      "hour": 18,
-      "minute": 30
-    }
+    "interval_days": 1,
+    "times": [
+      { "hour": 7, "minute": 30 },
+      { "hour": 18, "minute": 30 }
+    ]
   },
   "quiet_hours": {
     "enabled": true,
@@ -80,7 +75,8 @@
     "auto_restart_on_ram_critical": {
       "enabled": true,
       "max_restarts_per_hour": 3,
-      "ram_threshold": 98.0
+      "ram_threshold": 98.0,
+      "heavy_container_mem_percent": 20.0
     }
   },
   "intervals": {
@@ -97,7 +93,7 @@
     "period_seconds": 60,
     "grace_seconds": 60,
     "force_reboot_on_prolonged_down": false,
-    "force_reboot_after_minutes": 6
+    "force_reboot_after_minutes": 15
   },
   "fs_watchdog": {
     "enabled": true,
@@ -139,7 +135,17 @@
     "recovery_notify": true
   },
   "update": {
-    "auto_apply": false
+    "auto_apply": false,
+    "check_interval_hours": 1
+  },
+  "backup": {
+    "target_user_id": 0
+  },
+  "adblock": {
+    "enabled": false,
+    "type": "pihole",
+    "url": "http://192.168.1.100",
+    "token": ""
   },
   "shell_command": {
     "enabled": false,

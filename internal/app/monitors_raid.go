@@ -126,6 +126,11 @@ func parseMdstatIssues(text string) []string {
 		// Header line: opens a new array context and carries the device slots.
 		if m := reMdArrayHeader.FindStringSubmatch(line); m != nil {
 			array = m[1]
+			// "md127 : inactive sdb1[1](S)": an array that failed to assemble
+			// has no [n/m] status line, so it must be caught here.
+			if strings.Contains(m[2], "inactive") {
+				issues = append(issues, fmt.Sprintf("mdadm inactive: %s", array))
+			}
 			for _, d := range reMdDeviceFlag.FindAllStringSubmatch(m[2], -1) {
 				if d[3] == "F" {
 					issues = append(issues, fmt.Sprintf("mdadm failed device: %s %s[%s](F)", array, d[1], d[2]))
@@ -187,7 +192,8 @@ func getRaidIssues() []string {
 		out, err := runCommandStdout(c, "zpool", "status", "-x")
 		if err == nil {
 			output := strings.TrimSpace(string(out))
-			if output != "" && !strings.Contains(strings.ToLower(output), "all pools are healthy") {
+			low := strings.ToLower(output)
+			if output != "" && !strings.Contains(low, "all pools are healthy") && !strings.Contains(low, "no pools available") {
 				issues = append(issues, fmt.Sprintf("zpool: %s", output))
 			}
 		}

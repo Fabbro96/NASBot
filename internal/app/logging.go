@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
 var (
@@ -37,6 +40,14 @@ func ensureParentDir(path string) {
 
 // setupLogger initializes the structured logger
 func setupLogger() {
+	// tgbotapi logs its own errors (GetUpdatesChan prints every failed poll) to
+	// a private stderr logger. Those errors are *url.Error values carrying the
+	// endpoint URL, bot token included, so a network outage would write the
+	// token to the journal every 3 seconds. Route them through slog, masked.
+	// Set once here, not in setupLoggerLocked: that one re-runs after every log
+	// prune, and SetLogger writes an unsynchronised package global the polling
+	// goroutine reads.
+	_ = tgbotapi.SetLogger(botLogger{})
 	loggingMu.Lock()
 	defer loggingMu.Unlock()
 	setupLoggerLocked(true)
@@ -272,4 +283,15 @@ func extractLogTimestamp(line string) (time.Time, bool) {
 	}
 
 	return ts, true
+}
+
+// botLogger adapts tgbotapi.BotLogger to slog, masking secrets in every line.
+type botLogger struct{}
+
+func (botLogger) Println(v ...interface{}) {
+	slog.Warn("telegram", "msg", sanitizeSecrets(strings.TrimSuffix(fmt.Sprintln(v...), "\n")))
+}
+
+func (botLogger) Printf(format string, v ...interface{}) {
+	slog.Warn("telegram", "msg", sanitizeSecrets(strings.TrimSuffix(fmt.Sprintf(format, v...), "\n")))
 }

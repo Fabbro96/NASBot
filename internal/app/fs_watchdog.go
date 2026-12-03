@@ -111,7 +111,10 @@ type FSWatchdog struct {
 	// lastAlerts è indicizzato per percorso: un solo campo globale faceva
 	// tacere i dischi secondari mentre il primo era in allarme.
 	lastAlerts map[string]time.Time
-	isScanning bool
+	// lastAlertCritical ricorda se l'ultimo avviso del percorso era CRITICAL:
+	// l'escalation warning → critical non deve aspettare il cooldown del warning.
+	lastAlertCritical map[string]bool
+	isScanning        bool
 }
 
 var (
@@ -619,6 +622,7 @@ func (w *FSWatchdog) pruneAlertState(live map[string]struct{}) {
 	for path := range w.lastAlerts {
 		if _, ok := live[path]; !ok {
 			delete(w.lastAlerts, path)
+			delete(w.lastAlertCritical, path)
 			removed++
 		}
 	}
@@ -632,17 +636,26 @@ func (w *FSWatchdog) pruneAlertState(live map[string]struct{}) {
 // insieme. Lo slot viene comunque consumato anche se il messaggio non parte
 // (bot assente, invio fallito): altrimenti un invio fallito riproverebbe a ogni
 // CheckIntervalMins.
-func (w *FSWatchdog) allowAlert(path string, cooldown time.Duration) bool {
+//
+// critical segnala il ramo CRITICAL: un'escalation da warning a critical passa
+// sempre, altrimenti il warning appena inviato zittiva per ore l'avviso
+// CRITICAL e la deep scan.
+func (w *FSWatchdog) allowAlert(path string, cooldown time.Duration, critical bool) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if last, ok := w.lastAlerts[path]; ok && time.Since(last) < cooldown {
+	escalation := critical && !w.lastAlertCritical[path]
+	if last, ok := w.lastAlerts[path]; ok && !escalation && time.Since(last) < cooldown {
 		return false
 	}
 	if w.lastAlerts == nil {
 		w.lastAlerts = make(map[string]time.Time, 4)
 	}
+	if w.lastAlertCritical == nil {
+		w.lastAlertCritical = make(map[string]bool, 4)
+	}
 	w.lastAlerts[path] = time.Now()
+	w.lastAlertCritical[path] = critical
 	return true
 }
 
@@ -651,6 +664,7 @@ func (w *FSWatchdog) allowAlert(path string, cooldown time.Duration) bool {
 func (w *FSWatchdog) clearAlert(path string) {
 	w.mu.Lock()
 	delete(w.lastAlerts, path)
+	delete(w.lastAlertCritical, path)
 	w.mu.Unlock()
 }
 
@@ -711,7 +725,7 @@ func (w *FSWatchdog) checkAndAlert(ctx *AppContext, bot BotAPI, path string, run
 	if critical {
 		cooldown = criticalAlertCooldown(full.Intervals.CriticalAlertCooldownMins)
 	}
-	if !w.allowAlert(path, cooldown) {
+	if !w.allowAlert(path, cooldown, critical) {
 		slog.Debug("[FSWatchdog] Alert suppressed by cooldown",
 			"path", path, "used_pct", usedPercent, "cooldown", cooldown)
 		return

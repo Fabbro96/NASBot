@@ -269,7 +269,7 @@ func getTopProcText(ctx *AppContext) string {
 	b.WriteString(tr("top_title"))
 	b.WriteString(tr("top_header"))
 	for _, p := range procs {
-		b.WriteString(fmt.Sprintf("`%-5s %-4s %-4s %s`\n", p.PID, p.CPU, p.MEM, p.Name))
+		b.WriteString(fmt.Sprintf("`%-5s %-4s %-4s %s`\n", p.PID, p.CPU, p.MEM, codeText(p.Name)))
 	}
 
 	return b.String()
@@ -326,10 +326,13 @@ func collectTopProcesses(maxCount, maxNameLen int) ([]psProcess, error) {
 			continue
 		}
 		fields := strings.Fields(line)
-		if len(fields) < 4 {
+		n := len(fields)
+		if n < 4 {
 			continue
 		}
-		name := fields[1]
+		// comm may contain spaces ("Web Content", "tmux: server"): pid is the
+		// first field, pcpu and pmem the last two, the name is what is between.
+		name := strings.Join(fields[1:n-2], " ")
 		if maxNameLen > 2 {
 			if r := []rune(name); len(r) > maxNameLen {
 				name = string(r[:maxNameLen-2]) + ".."
@@ -338,8 +341,8 @@ func collectTopProcesses(maxCount, maxNameLen int) ([]psProcess, error) {
 		procs = append(procs, psProcess{
 			PID:  fields[0],
 			Name: name,
-			CPU:  fields[2],
-			MEM:  fields[3],
+			CPU:  fields[n-2],
+			MEM:  fields[n-1],
 		})
 	}
 	return procs, nil

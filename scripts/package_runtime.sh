@@ -28,7 +28,7 @@ Options:
   --version VERSION       Version string (default: dev)
   --config FILE           Load config from FILE (default: nasbot.config.local)
   --include-examples      Include config.example.json (default: true)
-  --include-readme        Include README_RUNTIME.txt (default: true)
+  --include-readme        Include README_RUNTIME.md (default: true)
   --add-files PATHS       Additional files to include (colon-separated paths)
   --verbose               Enable verbose output
   --help                  Show this help message
@@ -226,8 +226,8 @@ if [[ "${INCLUDE_README_RUNTIME}" == "true" ]]; then
    chmod 600 config.json
    ```
    The file holds `bot_token` and `gemini_api_key`. A plain `cp` honours umask 022 and
-   leaves it `0644`, readable by every user on the NAS; NASBot refuses to start in that
-   state.
+   leaves it `0644`, readable by every user on the NAS; NASBot tightens it to `0600` at
+   startup, but until then the token is exposed.
 
 2. Edit `config.json` with your settings:
    - `bot_token`: Your Telegram bot token

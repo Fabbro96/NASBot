@@ -22,6 +22,7 @@ type ConfigPatchResult struct {
 	Ignored   []string
 	Corrected []string
 	Applied   bool
+	Touched   []string
 }
 
 type ReleaseInfo struct {
@@ -66,6 +67,7 @@ type RuntimeDeps struct {
 	GenerateReport               func(ctx *AppContext, includeAI bool, onModelChange func(string)) string
 	GetConfigJSONSafe            func() (string, error)
 	ApplyConfigPatch             func(patch map[string]interface{}) (ConfigPatchResult, error)
+	SyncSettingsFromConfig       func(ctx *AppContext, touched []string)
 }
 
 var runtimeDeps RuntimeDeps
@@ -295,4 +297,12 @@ func applyConfigPatch(patch map[string]interface{}) (ConfigPatchResult, error) {
 		return ConfigPatchResult{}, unboundError("ApplyConfigPatch")
 	}
 	return runtimeDeps.ApplyConfigPatch(patch)
+}
+
+// syncSettingsFromConfig pushes the live settings a patch touched (quiet
+// hours, reports, weekly prune). Unbound in isolated tests: then a no-op.
+func syncSettingsFromConfig(ctx *AppContext, touched []string) {
+	if runtimeDeps.SyncSettingsFromConfig != nil {
+		runtimeDeps.SyncSettingsFromConfig(ctx, touched)
+	}
 }
