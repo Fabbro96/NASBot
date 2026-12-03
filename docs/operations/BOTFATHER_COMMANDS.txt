@@ -22,8 +22,9 @@ them). Everything in this file is a valid command: none of them is a
 documentation-only name.
 
 BotFather limits: command name 1-32 chars, description 3-256 chars. Every
-line below respects both. Descriptions are the English strings the bot itself
-uses (cmd_*_desc in internal/app/translations.go).
+line below respects both. Descriptions are based on the cmd_*_desc strings in
+internal/app/translations_en.go (emoji prefix, sometimes expanded); the bot
+pushes the translated strings itself, so this file is reference only.
 
 ===================================================================
 MAIN MENU — pushed by the bot, listed here for reference
@@ -51,7 +52,7 @@ shutdown - ⏹ Shutdown the system
 processes - 🔝 Interactive process manager (kill/terminate)
 speedtest - 🚀 Run speed test
 ping - 🏓 Check if bot is alive
-backup - 📦 Send a backup zip of configurations and databases
+backup - 📦 Send a backup zip of config, state and log
 version - 🏷 Show bot version
 adblock - 🛡 AdBlock control (Pi-hole/AdGuard)
 ask - 🤖 Ask the AI about recent logs
@@ -85,8 +86,6 @@ NOTES
   v→version, shell→cmd, exec→cmd.
 * Wake-on-LAN (/wol) was removed from the bot in v0.12.1. Do not create it:
   the bot has no handler and would ignore it.
-* The `wake_on_lan` block still present in config.example.json is inert: no
-  Go code reads it.
 * `/cmd` answers with a refusal until shell_command.enabled is true and
   shell_command.allowed_binaries is non-empty. See docs/SECURITY.md.
 * Command descriptions are translated at runtime: switching the bot language

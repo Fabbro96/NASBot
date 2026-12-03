@@ -35,6 +35,7 @@ Feature requests are welcome! Please:
 ## Development Setup
 
 ```bash
+# Requires Go 1.26+
 # Clone your fork
 git clone https://github.com/YOUR_USERNAME/NASBot.git
 cd NASBot
@@ -50,7 +51,7 @@ go mod download
 
 # Create config
 cp config.example.json config.json
-chmod 600 config.json   # the bot refuses to start on a group/world-readable config
+chmod 600 config.json   # required: the file holds bot_token (the bot tightens it to 0600 only when it starts)
 # Edit config.json with your bot token and user ID
 
 # Build
@@ -74,12 +75,13 @@ go build -o nasbot .
 
 - Do not commit real secrets in any file.
 - Keep credentials only in local `config.json` (gitignored).
-- Keep `config.json` at mode `0600`. NASBot refuses to boot on a config that group
-  or others can read, so a copy made without `chmod` is a broken install.
+- Keep `config.json` at mode `0600`. NASBot tightens it at startup, but a copy made
+  without `chmod` exposes the token until then; a `NASBOT_CONFIG` file with open
+  permissions is refused.
 - Use `config.example.json` for templates and examples.
 - A new capability that reaches the host (new command, new socket mount, new
-  privileged capability) must be written down in [SECURITY.md](../SECURITY.md).
-- Follow [SECURITY.md](../SECURITY.md) before release/tag.
+  privileged capability) must be written down in [SECURITY.md](SECURITY.md).
+- Follow [SECURITY.md](SECURITY.md) before release/tag.
 
 ## Project Structure
 
@@ -119,7 +121,7 @@ go build -o nasbot .
    and add the type alias in `internal/app/commands_aliases.go`.
 3. Bind the handler in `internal/app/commands_runtime_bindings.go`.
 4. Add the description translation key in all 6 languages
-   (`internal/app/translations.go`); `translations_coverage_test.go` enforces coverage.
+   (`internal/app/translations_<lang>.go`, one map per language); `translations_coverage_test.go` enforces coverage.
 5. Decide whether the command goes into the Telegram menu that the bot pushes at
    startup (`registerBotCommands` in `internal/app/runtime_main.go`). Commands left
    out of that list must be added to `docs/operations/BOTFATHER_COMMANDS.txt`, or

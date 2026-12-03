@@ -99,6 +99,8 @@ chmod 600 config.json            # or: ./start_bot.sh config init
 
 ### Option 3: Build from Source
 
+Requires Go 1.26 or newer (`go.mod`).
+
 ```bash
 cp config.example.json config.json
 chmod 600 config.json            # required: the file holds bot_token
@@ -173,13 +175,13 @@ The main commands are registered in the Telegram menu at every start, in the bot
 | Command | Description |
 |:--------|:------------|
 | `/ask <question>` | Ask Gemini AI about recent log events and system behavior |
-| `/agy <args>` ⚙️ | Run the Antigravity CLI. **Disabled by default**: `agy` must be in `shell_command.allowed_binaries` |
+| `/agy <args>` ⚙️ | Run the Antigravity CLI. **Disabled by default**: needs `shell_command.enabled: true` and `agy` in `shell_command.allowed_binaries` |
 | `/cmd <command>` ⚙️ | Run a program where the bot runs. **Disabled by default** and limited to the binaries in `shell_command.allowed_binaries`, see [docs/SECURITY.md](docs/SECURITY.md) |
 | `/report` | Generate a full diagnostic and health report |
 | `/logs`, `/logsearch <name> <keyword>` | Recent system logs; search in the logs of a container |
 | `/config`, `/settings`, `/language` | Show the configuration, change settings or language |
 | `/configjson` ⚙️ | Show the full `config.json` with secrets redacted |
-| `/configset <json>` ⚙️ | Apply a JSON patch to `config.json`; credentials are locked |
+| `/configset <json>` ⚙️ | Apply a JSON patch to `config.json`; `bot_token`, `allowed_user_id`, `update.auto_apply` and `shell_command` are locked |
 | `/health` | Healthchecks.io ping status and watchdog history |
 | `/backup` | Send the configuration, state and log as a zip; `/backup confirm` when the recipient is another user |
 | `/version` | Show the running bot version |

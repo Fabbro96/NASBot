@@ -52,9 +52,9 @@ dist/runtime/
 
 Two rules about the binary names:
 
-- `nasbot-arm64` (or `-amd64`, `-armv7`, `-386`) is added **only when the target
-  architecture is not the host's own**. A `--arch native` bundle has 6 files and no
-  suffixed copy. Verified with real bundles on an x86_64 host:
+- `nasbot-arm64` (or `-amd64`, `-armv7`, `-386`) is added **whenever `--arch` is
+  anything other than `native`**, even if it matches the host. A default (`native`)
+  bundle has 6 files and no suffixed copy. Verified with real bundles on an x86_64 host:
   `--arch arm64` → 7 files, default → 6 files.
 - Both names hold the **same** binary. The suffixed copy exists so
   `start_bot.sh` can tell a pending update for this host from one built for the
@@ -116,9 +116,10 @@ chmod +x start_bot.sh nasbot
 > [!IMPORTANT]
 > **`chmod 600 config.json` is not optional.**
 > `cp` honours the shell `umask`, so with the usual `022` the copy lands `0644` and
-> every account on the NAS can read `bot_token`. NASBot **refuses to start** when the
-> config is readable by group or others (`permissions 0644 expose bot_token to other
-> users, want 0600`), so an install without `chmod` does not boot at all.
+> every account on the NAS can read `bot_token`. NASBot tightens the file to `0600` at
+> startup and logs a warning, but until then the token is exposed. A file named by
+> `NASBOT_CONFIG` with open permissions is refused outright (`permissions 0644 expose
+> bot_token to other users, want 0600`).
 > `./start_bot.sh config init` creates the file with `0600` for you.
 
 > [!WARNING]
@@ -168,19 +169,13 @@ NASBOT_LOG_MAX_SIZE_MB=50 NASBOT_VERBOSE=true ./start_bot.sh status
 
 ### Automatic Updates (Recommended)
 `update.auto_apply` in `config.json` decides whether a found release is downloaded and
-executed without asking. **The two shipped defaults disagree, so set it explicitly:**
-
-| Source | Value |
-|:-------|:------|
-| Code default, when the `update` section is absent (`internal/app/config_defaults.go`) | `true` — releases are applied unattended |
-| `config.example.json` as shipped (`"update": {"auto_apply": false}`) | `false` — you are notified and apply with `/update` |
-
-The example is the safer of the two and is what a copied config gives you, but it is
-worth writing the key down rather than relying on either. Two more constraints:
+executed without asking. It defaults to `false` both in the code
+(`internal/app/config_defaults.go`) and in `config.example.json`: you are notified and
+apply with `/update`. Two more constraints:
 
 - The check interval is `update.check_interval_hours` (default 1 hour).
 - `update.auto_apply` is one of the keys `/configset` may **never** write
-  (`bot_token`, `allowed_user_id`, `update.auto_apply` are locked), because applying a
+  (`bot_token`, `allowed_user_id`, `update.auto_apply`, `shell_command` are locked), because applying a
   release without confirmation is remote code execution.
 
 ### Manual Update
@@ -214,8 +209,8 @@ Paths are fixed to the bundle directory unless the `NASBOT_LOG_FILE`,
 
 - **Bot doesn't start:**
   - Verify `config.json` is valid JSON and contains valid `bot_token` and `allowed_user_id`.
-  - Verify the mode: `chmod 600 config.json`. The bot refuses a config readable by
-    group or others, and says so with `permissions 0644 expose bot_token to other users`.
+  - Verify the mode: `chmod 600 config.json`. A file passed via `NASBOT_CONFIG` that
+    group or others can read is refused with `permissions 0644 expose bot_token to other users`.
   - Check `start_bot.sh logs` or `cat nasbot.log`.
 - **Permission errors:**
   - Run `chmod +x start_bot.sh nasbot`.

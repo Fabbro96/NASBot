@@ -57,11 +57,14 @@ count_path_segments() {
 	local segment
 	local old_ifs="$IFS"
 	IFS='/'
+	# Niente glob durante lo split: un "*" nel percorso non deve espandersi.
+	set -f
 	# Lo split su "/" è intenzionale: IFS è impostato poco sopra.
 	# shellcheck disable=SC2086
 	for segment in $path; do
 		[[ -n "$segment" && "$segment" != "." && "$segment" != ".." ]] && count=$((count + 1))
 	done
+	set +f
 	IFS="$old_ifs"
 	printf '%s\n' "$count"
 }
@@ -74,7 +77,13 @@ validate_deploy_target() {
 	path=$(target_path "$target")
 
 	if [[ "$path" != /* ]]; then
-		die "Error: --target '${target}' must contain an absolute path (got '${path}'). Example: fabbro@nas:/Volume1/public"
+		die "Error: --target '${target}' must contain an absolute path (got '${path}'). Example: user@nas:/Volume1/public"
+	fi
+
+	# "/var/../etc" would count as two segments and slip past the depth check
+	# below while rsync --delete actually lands on /etc.
+	if [[ "/${path}/" == */../* ]]; then
+		die "Error: --target '${target}' must not contain '..' segments (got '${path}')."
 	fi
 
 	local forbidden
@@ -127,7 +136,7 @@ Build minimal runtime bundle and sync to NAS via rsync.
 
 Required:
   --target TARGET         Remote target: user@host:/path or /local/path
-                          Example: fabbro@nas:/Volume1/public
+                          Example: user@nas:/Volume1/public
 
 Options:
   --arch ARCH             Build architecture (default: native)

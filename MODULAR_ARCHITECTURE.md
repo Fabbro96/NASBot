@@ -155,7 +155,7 @@ first                            DEFAULTS array in common.sh    [BUILD_ARCH]    
 ```
 
 The last line is the important one: for the variables a script re-initialises from the
-environment (`BUILD_ARCH`, `PACKAGE_OUT_DIR`, `VERSION`, `BINARY_NAME`,
+environment (`BUILD_ARCH`, `PACKAGE_OUT_DIR`, `BINARY_NAME`,
 `INCLUDE_EXAMPLE_CONFIG`, `INCLUDE_README_RUNTIME`, `ADDITIONAL_FILES` in
 `package_runtime.sh`), the auto-loaded config file is thrown away before any flag is
 parsed, and only a later `--config` puts it back.

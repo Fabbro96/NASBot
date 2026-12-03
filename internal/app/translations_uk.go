@@ -149,6 +149,7 @@ var translationsUK = map[string]string{
 	"ping_ok":                      "Усі системи працюють нормально",
 	"ping_not_ready":               "Статистика ще не готова",
 	"update_completed":             "\n\n✅ *Бота оновлено!*\n`%s` → `%s`",
+	"update_not_installed":         "\n\n⚠️ *Оновлення не встановлено*\n`%s` завантажено, але бот досі працює на `%s`. Повторіть через /update.",
 	"update_check_failed":          "❌ Перевірка оновлень не вдалася: %v",
 	"update_none":                  "✅ Оновлень немає. Поточна версія: *%s*",
 	"update_downloading":           "⏳ Завантаження оновлення %s (%s)...",

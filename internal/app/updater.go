@@ -345,12 +345,9 @@ func checkForUpdate(ctx *AppContext) (releaseCandidate, bool, error) {
 }
 
 func notifyUpdateAvailable(ctx *AppContext, bot BotAPI, rel releaseCandidate) {
-	ctx.State.Mu.Lock()
-	if ctx.State.LastReleaseNotified == rel.Tag {
-		ctx.State.Mu.Unlock()
+	if releaseAlreadyHandled(ctx, rel.Tag) {
 		return
 	}
-	ctx.State.Mu.Unlock()
 
 	text := fmt.Sprintf(ctx.Tr("update_available"), rel.Tag, Version, rel.AssetName)
 	kb := tgbotapi.NewInlineKeyboardMarkup(
@@ -380,6 +377,43 @@ func markReleaseNotified(ctx *AppContext, tag string) {
 	ctx.State.Mu.Lock()
 	ctx.State.LastReleaseNotified = tag
 	ctx.State.Mu.Unlock()
+}
+
+// releaseAlreadyHandled reports whether tag was already announced or installed.
+func releaseAlreadyHandled(ctx *AppContext, tag string) bool {
+	ctx.State.Mu.Lock()
+	defer ctx.State.Mu.Unlock()
+	return ctx.State.LastReleaseNotified == tag
+}
+
+// releaseAlreadyApplied reports whether the updater already staged tag and
+// restarted into it. Auto-apply must not repeat that: if the install did not
+// take, a retry every tick would re-download and restart forever.
+func releaseAlreadyApplied(ctx *AppContext, tag string) bool {
+	ctx.State.Mu.Lock()
+	defer ctx.State.Mu.Unlock()
+	return ctx.State.LastReleaseApplied == tag
+}
+
+// checkAppliedReleaseTook runs at boot. When the updater applied a release that
+// is still newer than the running binary, the install did not take (restart
+// failed, or the start script rejected the binary): it returns the warning for
+// the boot message and clears LastReleaseNotified so the release is announced
+// again with its Apply button. LastReleaseApplied is kept, so auto-apply does
+// not loop on a binary that cannot be installed.
+func checkAppliedReleaseTook(ctx *AppContext) string {
+	ctx.State.Mu.Lock()
+	applied := ctx.State.LastReleaseApplied
+	failed := applied != "" && isNewerRelease(applied, Version)
+	if failed {
+		ctx.State.LastReleaseNotified = ""
+	}
+	ctx.State.Mu.Unlock()
+	if !failed {
+		return ""
+	}
+	slog.Warn("Applied release is not running after restart", "applied", applied, "running", Version)
+	return fmt.Sprintf(ctx.Tr("update_not_installed"), applied, Version)
 }
 
 // updaterOwnerChatID is the fallback destination for updater messages that were
@@ -428,9 +462,14 @@ func updaterLoop(ctx *AppContext, bot BotAPI, runCtx context.Context) {
 		switch {
 		case err != nil:
 			slog.Warn("Update check failed", "err", sanitizeErr(err))
-		case hasUpdate && updaterAutoApply(ctx):
+		case hasUpdate && updaterAutoApply(ctx) && os.Getenv("NASBOT_DOCKER") != "true" && !releaseAlreadyApplied(ctx, rel.Tag):
 			// Auto-apply without user interaction. The release is already
 			// known here: re-checking would cost a second GitHub call per tick.
+			// A tag that was already applied (the restart or the install by the
+			// start script failed) or a Docker deployment (cannot self-update)
+			// falls through to the deduplicated notification instead of
+			// re-downloading or re-messaging every tick. An announced-only tag
+			// is still applied: the user may have enabled auto_apply since.
 			applyRelease(ctx, bot, 0, 0, rel, true)
 		case hasUpdate:
 			notifyUpdateAvailable(ctx, bot, rel)
@@ -771,8 +810,11 @@ func applyRelease(ctx *AppContext, bot BotAPI, chatID int64, msgID int, rel rele
 		return
 	}
 
-	addPowerLifecycleEvent(ctx, "reboot", false, "command", "scripts/start_bot.sh restart", "post-update-"+rel.Tag)
+	addPowerLifecycleEvent(ctx, "restart", false, "command", "scripts/start_bot.sh restart", "post-update-"+rel.Tag)
 	markReleaseNotified(ctx, rel.Tag)
+	ctx.State.Mu.Lock()
+	ctx.State.LastReleaseApplied = rel.Tag
+	ctx.State.Mu.Unlock()
 	saveState(ctx)
 
 	notifyUpdaterStatus(ctx, bot, chatID, msgID, fmt.Sprintf(ctx.Tr("update_success"), rel.Tag))

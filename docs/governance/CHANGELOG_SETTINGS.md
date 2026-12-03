@@ -29,7 +29,7 @@ Documentation moves, it does not duplicate: the runtime bundle ships
 Runs as part of `ci_guard.sh` and as the local `pre-commit` hook.
 
 - Fails if `docs/CHANGELOG.md` is missing.
-- Fails if a legacy `CHANGELOG.md` (or `docs/CHANGELOG.md` from the pre-`docs/governance`
+- Fails if a legacy `CHANGELOG.md` (or `docs/CHANGELOG_SETTINGS.md` from the pre-`docs/governance`
   layout) reappears in the wrong directory.
 
 ### `scripts/ci_guard.sh release <tag>` — the section must exist for the tag

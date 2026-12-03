@@ -50,6 +50,8 @@ func (c *ConfigSetCmd) Execute(ctx *AppContext, bot BotAPI, msg *tgbotapi.Messag
 	response := ctx.Tr("configset_success")
 	if !result.Applied {
 		response = ctx.Tr("configset_nothing")
+	} else {
+		syncSettingsFromConfig(ctx, result.Touched)
 	}
 	if len(result.Ignored) > 0 {
 		response += fmt.Sprintf("\n"+ctx.Tr("configset_ignored"), escapeMarkdown(strings.Join(result.Ignored, ", ")))

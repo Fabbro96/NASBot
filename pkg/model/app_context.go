@@ -50,9 +50,12 @@ type RuntimeState struct {
 	LastReport          time.Time
 	LastRunVersion      string
 	LastReleaseNotified string
-	ReportEvents        []ReportEvent
-	DiskHistory         []DiskUsagePoint
-	TimeLocation        *time.Location
+	// LastReleaseApplied is the tag the updater last staged and restarted
+	// into. Unlike LastReleaseNotified it is never set by a mere announcement.
+	LastReleaseApplied string
+	ReportEvents       []ReportEvent
+	DiskHistory        []DiskUsagePoint
+	TimeLocation       *time.Location
 }
 
 // BotContext holds bot-specific interaction state

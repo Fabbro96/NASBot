@@ -38,14 +38,14 @@ scripts/apply_github_rulesets.sh --repo Fabbro96/NASBot --dry-run
    date** off: that is what `.github/rulesets/main-protection.json` sets
    (`require_code_owner_review: false`, `strict_required_status_checks_policy: false`).
 7. In required status checks, select exactly these seven, spelled as they appear in the
-   workflow `name:` fields:
+   workflow `name:` fields (`CodeQL Analysis (go)` gets its suffix from the matrix value):
    - `Secret Scan`
    - `ShellCheck`
    - `Build & Test (minimum Go)`
    - `Build & Test (latest Go)`
    - `Deadlock & Race (minimum Go)`
    - `Dependency Review`
-   - `CodeQL Analysis`
+   - `CodeQL Analysis (go)`
 8. Save ruleset.
 
 > [!WARNING]

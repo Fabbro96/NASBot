@@ -34,7 +34,7 @@ func getProcessesMenu(ctx *AppContext) (string, tgbotapi.InlineKeyboardMarkup) {
 
 	rows := make([][]tgbotapi.InlineKeyboardButton, 0, len(procs)+1)
 	for _, p := range procs {
-		text += fmt.Sprintf("`%-5s %-4s %-4s %s`\n", p.PID, p.CPU, p.MEM, p.Name)
+		text += fmt.Sprintf("`%-5s %-4s %-4s %s`\n", p.PID, p.CPU, p.MEM, codeText(p.Name))
 
 		btnText := fmt.Sprintf("🛑 %s (%s)", p.Name, p.PID)
 		btnData := fmt.Sprintf("proc_manage_%s", p.PID)

@@ -923,14 +923,9 @@ func showContainerAIAnalysis(ctx *AppContext, bot BotAPI, chatID int64, msgID in
 			tgbotapi.NewInlineKeyboardButtonData(ctx.Tr("back"), containerCallbackData("select", ref)),
 		),
 	)
-	finalEdit := tgbotapi.NewEditMessageText(chatID, msgID, result)
-	finalEdit.ParseMode = "Markdown"
-	finalEdit.ReplyMarkup = &kb
-	if _, sendErr := bot.Send(finalEdit); sendErr != nil {
-		slog.Error("Error sending Docker AI analysis (Markdown)", "err", sanitizeErr(sendErr))
-		finalEdit.ParseMode = ""
-		safeSend(bot, finalEdit)
-	}
+	// editMessage splits past Telegram's 4096-char limit: a raw edit of a long
+	// analysis was rejected and the user was left on the loading placeholder.
+	editMessage(bot, chatID, msgID, result, &kb)
 }
 
 // getContainerInfoText gets container info text

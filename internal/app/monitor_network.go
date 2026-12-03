@@ -9,6 +9,8 @@ import (
 
 	"nasbot/internal/format"
 
+	"github.com/shirou/gopsutil/v4/host"
+
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
@@ -63,6 +65,13 @@ func checkNetworkHealth(ctx *AppContext, bot BotAPI, runCtx context.Context) {
 			break
 		}
 	}
+	// ICMP can fail on a perfectly healthy link: no ping binary in the image,
+	// no CAP_NET_RAW in the container, ICMP filtered upstream. Counting that as
+	// a full outage forced a reboot of a working NAS, so a TCP connect to the
+	// same targets is the tie-breaker before declaring them unreachable.
+	if !pingOk && tcpReachable(runCtx, targets) {
+		pingOk = true
+	}
 	if !pingOk {
 		reasons = append(reasons, ctx.Tr("net_down_reason_no_targets"))
 	}
@@ -107,6 +116,11 @@ func checkNetworkHealth(ctx *AppContext, bot BotAPI, runCtx context.Context) {
 		shouldNotify := false
 		ctx.Monitor.Mu.Lock()
 		ctx.Monitor.NetConsecutiveDegraded++
+		// The link is up: this is not a continuation of a full outage. Without
+		// the reset a later single failure inherited the old count and the old
+		// NetDownSince, and the force-reboot fired on the first bad check.
+		ctx.Monitor.NetFailCount = 0
+		ctx.Monitor.NetDownSince = time.Time{}
 		if time.Since(ctx.Monitor.NetDNSAlertTime) >= cooldown {
 			ctx.Monitor.NetDNSAlertTime = time.Now()
 			shouldNotify = true
@@ -141,7 +155,7 @@ func checkNetworkHealth(ctx *AppContext, bot BotAPI, runCtx context.Context) {
 			ctx.Monitor.NetDownAlertTime = time.Now()
 			shouldAlert = true
 		}
-		if forceRebootAfter > 0 && downFor >= forceRebootAfter && !ctx.Monitor.NetForceRebootTriggered {
+		if forceRebootAfter > 0 && downFor >= forceRebootAfter && !ctx.Monitor.NetForceRebootTriggered && hostUpLongEnoughForReboot() {
 			ctx.Monitor.NetForceRebootTriggered = true
 			shouldForceReboot = true
 		}
@@ -165,6 +179,45 @@ func checkNetworkHealth(ctx *AppContext, bot BotAPI, runCtx context.Context) {
 		safeSend(bot, m)
 		executeForcedReboot(ctx, bot, cfg.AllowedUserID, 0, "network-down-timeout")
 	}
+}
+
+// hostUptime is swappable in tests.
+var hostUptime = host.Uptime
+
+// hostUpLongEnoughForReboot is the boot grace of the network force-reboot:
+// a host that came up less than healthchecksMinRebootInterval ago is not
+// rebooted again. NetForceRebootTriggered is re-armed by the first healthy
+// check, so a link that flaps after boot (or an outage that persists after a
+// healthchecks-driven reboot) otherwise rebooted the NAS every few minutes.
+// An unreadable uptime does not block the reboot.
+func hostUpLongEnoughForReboot() bool {
+	up, err := hostUptime()
+	if err != nil {
+		return true
+	}
+	return time.Duration(up)*time.Second >= healthchecksMinRebootInterval
+}
+
+// tcpReachable reports whether any target accepts a TCP connection on 443 or
+// 53. It needs no raw socket, so it works where ping cannot.
+func tcpReachable(runCtx context.Context, targets []string) bool {
+	d := net.Dialer{Timeout: 2 * time.Second}
+	for _, t := range targets {
+		if t == "" || strings.HasPrefix(t, "-") {
+			continue
+		}
+		for _, port := range []string{"443", "53"} {
+			conn, err := d.DialContext(runCtx, "tcp", net.JoinHostPort(t, port))
+			if err == nil {
+				_ = conn.Close()
+				return true
+			}
+			if runCtx.Err() != nil {
+				return false
+			}
+		}
+	}
+	return false
 }
 
 func networkForceRebootAfter(cfg *Config) time.Duration {

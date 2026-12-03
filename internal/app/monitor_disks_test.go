@@ -263,7 +263,7 @@ func TestDiskMounts_IOErrorDetection(t *testing.T) {
 
 	// Reset cooldown and verify alert sends again
 	ctx.Monitor.Mu.Lock()
-	ctx.Monitor.DiskMountAlertCooldown["/mnt/HDD"] = time.Now().Add(-1 * time.Hour)
+	ctx.Monitor.DiskMountAlertCooldown[diskAlertKey(diskAlertIOError, "/mnt/HDD")] = time.Now().Add(-1 * time.Hour)
 	ctx.Monitor.Mu.Unlock()
 
 	handleDiskIOError(ctx, bot, "/mnt/HDD", info)

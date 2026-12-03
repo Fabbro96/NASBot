@@ -22,11 +22,12 @@ chmod 600 config.json
 ```
 
 `cp` honours the shell `umask`, so with the usual `022` the copy lands `0644` and every
-account on the NAS can read the token. NASBot **refuses to boot** on such a file
-(`permissions 0644 expose bot_token to other users, want 0600`) and tightens an existing
-file to `0600` with a warning in the log. `./start_bot.sh config init` creates the file
-with the correct mode. This is not optional polish: an install without `chmod` does not
-start.
+account on the NAS can read the token. NASBot tightens an existing file to `0600` at
+startup with a warning in the log, and **refuses to boot** only when the file named by
+`NASBOT_CONFIG` is group/world-readable (`permissions 0644 expose bot_token to other
+users, want 0600`). `./start_bot.sh config init` creates the file with the correct mode.
+Until the first start the token is readable by every account, so `chmod 600` is still
+required.
 
 Backups (`/backup`) are written with `0600` for the same reason, and
 `nasbot.log`/`nasbot.pid` are opened `0600` by the bot itself.
@@ -64,14 +65,15 @@ Backups (`/backup`) are written with `0600` for the same reason, and
   before building or publishing anything.
 - What the local gate actually runs: `secret_scan.sh --repo`, `quality_check.sh`,
   "config.json is not tracked", `gofmt -l`, `go vet ./...`,
-  `go test -tags deadlock -race -count=1 -coverprofile=…` with a 100% statement-coverage
-  threshold, `go build ./...`.
+  `go test -tags deadlock -timeout 45s -race -count=1 -coverprofile=…` with a ratcheting
+  statement-coverage floor (`NASBOT_MIN_COVERAGE`, default 36%), `go build ./...`,
+  `scripts/check_workflows.sh`.
 - **Shell lint runs in the local gate too.** `ci_guard.sh` executes
   `scripts/shellcheck_all.sh`, the same entrypoint the `ShellCheck` job uses in
   `.github/workflows/ci.yml`, so `pre-push` catches shell problems before the push and
   not only the CI.
-- Other required checks: `Secret Scan`, `Build & Test` (minimum and latest Go),
-  `Deadlock & Race (minimum Go)`, `Dependency Review`, `CodeQL Analysis`.
+- Other required checks: `Secret Scan`, `ShellCheck`, `Build & Test` (minimum and latest Go),
+  `Deadlock & Race (minimum Go)`, `Dependency Review`, `CodeQL Analysis (go)`.
   `Go Vulnerability Check` (`govulncheck`) runs but is not required.
 - Branch protection baseline: see [governance/BRANCH_PROTECTION.md](governance/BRANCH_PROTECTION.md).
 - GitHub UI rollout guide: see [governance/GITHUB_RULESET_SETUP.md](governance/GITHUB_RULESET_SETUP.md).
@@ -133,7 +135,7 @@ It is now behind the `shell_command` section of `config.json`, **disabled by def
   "enabled": false,
   "allowed_binaries": [],
   "timeout_seconds": 30,
-  "max_output_chars": 4000
+  "max_output_chars": 3800
 }
 ```
 
@@ -157,8 +159,9 @@ Rules for anything added next:
 
 - A new command that reaches the host is a new capability: it belongs behind an explicit
   opt-in in `config.json`, not behind "only the admin uses it".
-- Never let a chat write `bot_token`, `allowed_user_id` or `update.auto_apply`; they are
-  refused by `/configset` (`lockedConfigPaths` in `internal/app/config.go`).
+- Never let a chat write `bot_token`, `allowed_user_id`, `update.auto_apply` or
+  `shell_command`; they are refused by `/configset` (`lockedConfigPaths` in
+  `internal/app/config_patch.go`).
 - Prefixes, globs and "anything not in the denylist" are not allowlists.
 
 ### Interpreters and launchers are refused

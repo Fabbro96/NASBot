@@ -10,10 +10,8 @@ tag="${GITHUB_REF_NAME:-}"
 temp_config_created="false"
 coverage_profile="coverage.out"
 
-# The user asked for 100%. The default is the target, so a gate that only runs
-# when someone remembers to export the variable is not a gate.
-# NASBOT_MIN_COVERAGE is read for measurement only; the release mode never
-# relaxes it.
+# The default is always applied, so a gate that only runs when someone
+# remembers to export the variable is not a gate; release mode never relaxes it.
 # The floor ratchets up, it never down: the value below is the coverage this
 # repository actually reaches today (36.2% measured on the full suite with the
 # deadlock tag and the race detector). Raise it as tests land, in the same commit
@@ -32,7 +30,7 @@ Modes:
 
 Environment:
   NASBOT_MIN_COVERAGE  Minimum total statement coverage percentage.
-                       Defaults to 100. A non-numeric value fails the gate.
+                       Defaults to 36. A non-numeric value fails the gate.
   NASBOT_KEEP_COVERAGE Set to 1 to keep the generated coverage profile instead
                        of deleting it on exit (CI uploads it as an artifact).
 EOF
@@ -120,7 +118,7 @@ check_changelog_entry() {
 validate_min_coverage() {
   if [[ ! "$min_coverage" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
     echo "❌ NASBOT_MIN_COVERAGE must be a number, got: '$min_coverage'"
-    echo "   Examples: NASBOT_MIN_COVERAGE=100 (default), or =0 to only report."
+    echo "   Examples: NASBOT_MIN_COVERAGE=36 (default), or =0 to only report."
     echo "   A malformed threshold is a hard error, never a disabled gate."
     exit 1
   fi

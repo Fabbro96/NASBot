@@ -1,0 +1,249 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestBotLoggerMasksToken pins the tgbotapi logger hook: GetUpdatesChan logs
+// every failed poll with the full endpoint URL, so the token must be masked
+// before the line reaches the log file or the journal.
+func TestBotLoggerMasksToken(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	token := strings.Join([]string{"123456789", strings.Repeat("A", 35) + "-" + strings.Repeat("b", 20)}, ":")
+	line := `Post "https://api.telegram.org/bot` + token + `/getUpdates": dial tcp: i/o timeout`
+
+	botLogger{}.Println(line)
+	botLogger{}.Printf("Endpoint: %s", line)
+
+	out := buf.String()
+	if strings.Contains(out, token) {
+		t.Fatalf("bot token leaked into the log: %s", out)
+	}
+	if strings.Count(out, "i/o timeout") != 2 {
+		t.Fatalf("expected both lines logged, got: %s", out)
+	}
+}
+
+// TestReleaseAlreadyHandled pins the auto-apply guard: a tag that was already
+// installed must not be downloaded and announced again on every tick.
+func TestReleaseAlreadyHandledLegacy(t *testing.T) {
+	ctx := newTestAppContext()
+	if releaseAlreadyHandled(ctx, "v9.9.9") {
+		t.Fatal("fresh state must not report the tag as handled")
+	}
+	markReleaseNotified(ctx, "v9.9.9")
+	if !releaseAlreadyHandled(ctx, "v9.9.9") {
+		t.Fatal("marked tag must be reported as handled")
+	}
+	if releaseAlreadyHandled(ctx, "v9.9.10") {
+		t.Fatal("a newer tag must not be reported as handled")
+	}
+}
+
+func TestParseMdstatReportsInactiveArray(t *testing.T) {
+	in := "Personalities : [raid1]\nmd127 : inactive sdb1[1](S)\n      976630336 blocks super 1.2\nunused devices: <none>\n"
+	issues := parseMdstatIssues(in)
+	if len(issues) != 1 || !strings.Contains(issues[0], "inactive: md127") {
+		t.Fatalf("inactive array not reported: %v", issues)
+	}
+	active := "md0 : active raid1 sda1[0] sdb1[1]\n      104320 blocks [2/2] [UU]\n"
+	if got := parseMdstatIssues(active); len(got) != 0 {
+		t.Fatalf("healthy active array reported: %v", got)
+	}
+}
+
+// TestDiskCooldownPerKind pins the per-kind cooldown: the "removed" slot
+// survives the pass that stamped it (so flaps do not spam), while the "added"
+// recovery message is never swallowed by the removal's cooldown.
+func TestDiskCooldownPerKind(t *testing.T) {
+	installTempState(t)
+	ctx := setupTestAppContextForDisks()
+	bot := &mockBotWithSent{}
+	const gone = "/mnt/nasbot-test-never-mounted"
+
+	ctx.Monitor.Mu.Lock()
+	ctx.Monitor.DiskMountsInitialized = true
+	ctx.Monitor.DiskMountsSnapshot = map[string]DiskMountInfo{
+		gone: {Mountpoint: gone, Device: "/dev/sdz1", Fstype: "ext4", Accessible: true},
+	}
+	ctx.Monitor.DiskMountAlertCooldown["stale|/mnt/x"] = time.Now().Add(-2 * diskErrorAlertCooldown)
+	ctx.Monitor.Mu.Unlock()
+
+	checkDiskMounts(ctx, bot)
+
+	ctx.Monitor.Mu.Lock()
+	_, removedKept := ctx.Monitor.DiskMountAlertCooldown[diskAlertKey(diskAlertRemoved, gone)]
+	_, staleKept := ctx.Monitor.DiskMountAlertCooldown["stale|/mnt/x"]
+	ctx.Monitor.Mu.Unlock()
+	if !removedKept {
+		t.Fatal("cooldown for the just-removed mount was purged in the same pass")
+	}
+	if staleKept {
+		t.Fatal("expired cooldown slots must be purged")
+	}
+
+	if !takeDiskAlertCooldown(ctx, diskAlertAdded, gone, false) {
+		t.Fatal("the recovery alert must not be blocked by the removal cooldown")
+	}
+	if takeDiskAlertCooldown(ctx, diskAlertRemoved, gone, false) {
+		t.Fatal("a second removal inside the window must be throttled")
+	}
+}
+
+// TestFSWatchdogEscalationBypassesWarningCooldown pins the escalation fix: a
+// warning stamps the cooldown, and the CRITICAL alert (with its deep scan) must
+// still go out instead of waiting hours behind it.
+func TestFSWatchdogEscalationBypassesWarningCooldown(t *testing.T) {
+	w := &FSWatchdog{}
+	const p = "/mnt/data"
+	if !w.allowAlert(p, time.Hour, false) {
+		t.Fatal("first warning must pass")
+	}
+	if w.allowAlert(p, time.Hour, false) {
+		t.Fatal("second warning must be throttled")
+	}
+	if !w.allowAlert(p, 6*time.Hour, true) {
+		t.Fatal("escalation to critical must bypass the warning cooldown")
+	}
+	if w.allowAlert(p, 6*time.Hour, true) {
+		t.Fatal("repeated critical must be throttled")
+	}
+	if w.allowAlert(p, time.Hour, false) {
+		t.Fatal("a warning right after a critical must stay throttled")
+	}
+}
+
+// TestAutoApplyGuardUsesAppliedNotAnnounced pins the split between the two
+// markers: an announced-only tag must still be auto-applied (the user may
+// have enabled auto_apply since), an applied one must not be re-applied.
+func TestAutoApplyGuardUsesAppliedNotAnnounced(t *testing.T) {
+	ctx := newTestAppContext()
+	markReleaseNotified(ctx, "v9.9.9")
+	if releaseAlreadyApplied(ctx, "v9.9.9") {
+		t.Fatal("an announced-only tag must still be auto-applicable")
+	}
+	ctx.State.LastReleaseApplied = "v9.9.9"
+	if !releaseAlreadyApplied(ctx, "v9.9.9") {
+		t.Fatal("an applied tag must not be auto-applied again")
+	}
+}
+
+// TestCheckAppliedReleaseTook pins the boot warning: an applied release that
+// is newer than the running binary did not install, the user is told and the
+// release is re-announced; a release that did install says nothing.
+func TestCheckAppliedReleaseTook(t *testing.T) {
+	prev := Version
+	Version = "v1.10.0"
+	t.Cleanup(func() { Version = prev })
+	ctx := newTestAppContext()
+	if got := checkAppliedReleaseTook(ctx); got != "" {
+		t.Fatalf("no applied release must give no warning, got %q", got)
+	}
+
+	ctx.State.LastReleaseApplied = "v999.0.0"
+	ctx.State.LastReleaseNotified = "v999.0.0"
+	if got := checkAppliedReleaseTook(ctx); !strings.Contains(got, "v999.0.0") {
+		t.Fatalf("a failed install must be reported, got %q", got)
+	}
+	if ctx.State.LastReleaseNotified != "" {
+		t.Fatal("a failed install must be re-announced")
+	}
+	if ctx.State.LastReleaseApplied != "v999.0.0" {
+		t.Fatal("the applied marker must stay, or auto-apply would loop")
+	}
+
+	ctx.State.LastReleaseApplied = "v0.0.1"
+	if got := checkAppliedReleaseTook(ctx); got != "" {
+		t.Fatalf("an installed release must give no warning, got %q", got)
+	}
+}
+
+// TestHostUpLongEnoughForReboot pins the boot grace of the network
+// force-reboot: a freshly booted host is never rebooted again.
+func TestHostUpLongEnoughForReboot(t *testing.T) {
+	prev := hostUptime
+	t.Cleanup(func() { hostUptime = prev })
+
+	hostUptime = func() (uint64, error) { return 120, nil }
+	if hostUpLongEnoughForReboot() {
+		t.Fatal("a host up for 2 minutes must not be force-rebooted")
+	}
+	hostUptime = func() (uint64, error) { return uint64(2 * time.Hour / time.Second), nil }
+	if !hostUpLongEnoughForReboot() {
+		t.Fatal("a host up for 2 hours may be force-rebooted")
+	}
+	hostUptime = func() (uint64, error) { return 0, errors.New("no /proc") }
+	if !hostUpLongEnoughForReboot() {
+		t.Fatal("an unreadable uptime must not block the reboot")
+	}
+}
+
+// TestHealthchecksServerErrorIsNotDowntime pins that a 5xx/429 from the
+// healthchecks service (the NAS reached it) is not counted as NAS downtime.
+func TestHealthchecksServerErrorIsNotDowntime(t *testing.T) {
+	installTempState(t)
+	for _, code := range []int{http.StatusServiceUnavailable, http.StatusTooManyRequests} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(code)
+		}))
+		ctx := newTestAppContext()
+		cfg := *ctx.Cfg()
+		cfg.Healthchecks.PingURL = srv.URL
+		ctx.Config = &cfg
+		publishConfig(&cfg)
+		ctx.HTTP = srv.Client()
+
+		pingHealthchecks(ctx, &mockBotWithSent{}, context.Background())
+		srv.Close()
+
+		if got := ctx.Monitor.Healthchecks.FailedPings; got != 0 {
+			t.Fatalf("HTTP %d counted as %d failed pings", code, got)
+		}
+		if ctx.Monitor.Healthchecks.TotalPings != 0 || ctx.Monitor.Healthchecks.LastPingSuccess {
+			t.Fatalf("HTTP %d must not be recorded at all", code)
+		}
+	}
+
+	// Control: a 404 (wrong check URL) is still a failure, which proves the
+	// ping actually ran against the test server above.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	ctx := newTestAppContext()
+	cfg := *ctx.Cfg()
+	cfg.Healthchecks.PingURL = srv.URL
+	ctx.Config = &cfg
+	publishConfig(&cfg)
+	ctx.HTTP = srv.Client()
+	pingHealthchecks(ctx, &mockBotWithSent{}, context.Background())
+	if ctx.Monitor.Healthchecks.FailedPings != 1 {
+		t.Fatalf("HTTP 404 must count as a failure, got %d", ctx.Monitor.Healthchecks.FailedPings)
+	}
+}
+
+// TestCanAutoRestartSpacing pins the minimum spacing between two automatic
+// restarts of the same container.
+func TestCanAutoRestartSpacing(t *testing.T) {
+	ctx := newTestAppContext()
+	ctx.Docker.AutoRestarts = map[string][]time.Time{"web": {time.Now().Add(-2 * time.Minute)}}
+	if canAutoRestart(ctx, "web") {
+		t.Fatal("a container restarted 2 minutes ago must not be restarted again")
+	}
+	ctx.Docker.AutoRestarts["web"] = []time.Time{time.Now().Add(-20 * time.Minute)}
+	if !canAutoRestart(ctx, "web") {
+		t.Fatal("a container restarted 20 minutes ago may be restarted")
+	}
+}

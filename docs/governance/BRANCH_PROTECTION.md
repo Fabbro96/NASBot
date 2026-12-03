@@ -18,7 +18,8 @@ Where the two disagree, the ruleset wins and this document is the bug.
 
 ## Required Status Checks
 Enable **Require status checks to pass before merging** and select exactly these seven.
-Each name is the literal `name:` of a workflow job — a required context that no job ever
+Each name is the literal `name:` of a workflow job (`CodeQL Analysis (go)` gets its
+suffix from the job's `language` matrix value) — a required context that no job ever
 reports blocks every pull request indefinitely, so a rename on either side is a breaking
 change:
 
@@ -28,7 +29,7 @@ change:
 - `Build & Test (latest Go)` — `.github/workflows/ci.yml` (matrix)
 - `Deadlock & Race (minimum Go)` — `.github/workflows/deadlock-race-gate.yml`
 - `Dependency Review` — `.github/workflows/security.yml`
-- `CodeQL Analysis` — `.github/workflows/security.yml`
+- `CodeQL Analysis (go)` — `.github/workflows/security.yml`
 
 Also note:
 - **Require branches to be up to date before merging: OFF**

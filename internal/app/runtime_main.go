@@ -340,6 +340,7 @@ func sendStartupNotification(ctx *AppContext, bot BotAPI) {
 		saveState(ctx)
 	}
 
+	updateInfo += checkAppliedReleaseTook(ctx)
 	crashInfo := checkPreviousBootCrash(ctx)
 	startupText := fmt.Sprintf(ctx.Tr("boot_online"), nextReportStr, quietInfo) + updateInfo + crashInfo
 
