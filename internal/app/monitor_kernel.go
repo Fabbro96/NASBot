@@ -288,6 +288,14 @@ func handleOOMLoop(ctx *AppContext, bot BotAPI) {
 		return
 	}
 
+	// Boot grace, as for the network force-reboot: a container that goes OOM
+	// on every start would otherwise reboot the NAS every few minutes, forever.
+	if !hostUpLongEnoughForReboot() {
+		slog.Warn("OOM loop detected shortly after boot, reboot skipped", "count", oomCount, "window", oomLoopWindow)
+		ctx.State.AddEvent("warning", fmt.Sprintf("OOM loop (%d) shortly after boot: reboot skipped", oomCount))
+		return
+	}
+
 	// Notify user
 	m := tgbotapi.NewMessage(ctx.Cfg().AllowedUserID, ctx.Tr("oom_reboot_warning"))
 	m.ParseMode = "Markdown"

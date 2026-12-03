@@ -475,6 +475,7 @@ var translationsZH = map[string]string{
 	"net_public_unavailable":       "不可用（%v）",
 	"report_truncated":             "_... 报告已截断_",
 	"temp_status_unknown":          "未知",
+	"temp_disk_standby":            "待机中",
 	"ai_answer_language":           "请用中文回答。",
 	"report_no_events":             "- 未记录到值得关注的事件。",
 	"release_page":                 "发布页面",

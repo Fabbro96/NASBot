@@ -475,6 +475,7 @@ var translationsEN = map[string]string{
 	"net_public_unavailable":       "unavailable (%v)",
 	"report_truncated":             "_... report truncated_",
 	"temp_status_unknown":          "unknown",
+	"temp_disk_standby":            "in standby",
 	"ai_answer_language":           "Answer in English.",
 	"report_no_events":             "- No noteworthy events recorded.",
 	"release_page":                 "Release page",

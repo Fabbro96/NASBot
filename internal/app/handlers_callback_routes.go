@@ -109,8 +109,11 @@ func applySettingsPatch(ctx *AppContext, bot BotAPI, chatID int64, patch map[str
 		return false
 	case len(res.Corrected) > 0:
 		// Written, but sanitizeConfig clamped or filled something: the value the
-		// user asked for is not the value now on disk.
+		// user asked for is not the value now on disk (e.g. a critical threshold
+		// lowered below the warning one is raised back). Without a word the
+		// button just looked dead.
 		slog.Warn("Config patch corrected by sanitizer", "fields", res.Corrected)
+		safeSend(bot, tgbotapi.NewMessage(chatID, "⚠️ "+fmt.Sprintf(ctx.Tr("configset_corrected"), strings.Join(res.Corrected, ", "))))
 	}
 	return true
 }
@@ -303,32 +306,21 @@ func thresholdPatch(cfg *Config, res, mount, level string, value float64) map[st
 		return map[string]interface{}{"temperature": node}
 
 	case strings.HasPrefix(res, "disk:"):
-		// deepMerge replaces a map wholesale only when the destination is not a
-		// map, so the whole secondary_disks map is rebuilt to keep the other
-		// mounts. The source is cfg, read-only.
-		// No capacity hint from len(cfg): the map holds a handful of mounts, so
-		// the hint is worth nothing, and deriving an allocation size from
-		// configuration is exactly the flow CodeQL flags.
-		disks := make(map[string]interface{})
-		for name, diskCfg := range cfg.Notifications.SecondaryDisks {
-			disks[name] = map[string]interface{}{
-				"enabled":            diskCfg.Enabled,
-				"warning_threshold":  diskCfg.WarningThreshold,
-				"critical_threshold": diskCfg.CriticalThreshold,
-			}
-		}
-		node, ok := disks[mount].(map[string]interface{})
-		if !ok {
-			node = map[string]interface{}{
-				"enabled":            true,
-				"warning_threshold":  90.0,
-				"critical_threshold": 95.0,
-			}
-			disks[mount] = node
+		// Only the touched mount goes into the patch: deepMerge merges maps
+		// key by key, so the other mounts stay as they are in the file. The
+		// whole secondary_disks map used to be rebuilt from cfg, a snapshot
+		// read before configWriteMu was taken, so two quick edits on different
+		// mounts could overwrite each other. A mount not yet in the config gets
+		// the defaults it runs on (see SecondaryDiskMonitor) for its other fields.
+		node := map[string]interface{}{}
+		if _, known := cfg.Notifications.SecondaryDisks[mount]; !known {
+			node["enabled"] = true
+			node["warning_threshold"] = 90.0
+			node["critical_threshold"] = 95.0
 		}
 		apply(node)
 		return map[string]interface{}{
-			"notifications": map[string]interface{}{"secondary_disks": disks},
+			"notifications": map[string]interface{}{"secondary_disks": map[string]interface{}{mount: node}},
 		}
 
 	case res == "cpu":
