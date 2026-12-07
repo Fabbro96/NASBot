@@ -70,6 +70,9 @@ func diskTempStatus(ctx *AppContext, temp int, health string) (icon, status stri
 	tr := ctx.Tr
 	// readDiskSMART returns (-1, "UNKNOWN") when smartctl is missing from
 	// sudoers or the disk has no SMART support: that is "no data", not healthy.
+	if strings.EqualFold(strings.TrimSpace(health), "STANDBY") {
+		return "💤", tr("temp_disk_standby")
+	}
 	if temp < 0 || strings.EqualFold(strings.TrimSpace(health), "UNKNOWN") {
 		return iconUnknown, tr("temp_status_unknown")
 	}

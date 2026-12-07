@@ -48,7 +48,8 @@
       "warning_threshold": 95.0
     },
     "smart": {
-      "enabled": true
+      "enabled": true,
+      "excluded_devices": []
     }
   },
   "temperature": {

@@ -122,6 +122,10 @@ type DiskIOConfig struct {
 type SmartConfig struct {
 	Enabled bool     `json:"enabled"`
 	Devices []string `json:"devices"`
+	// ExcludedDevices are never added back by the hotplug sync: removing a
+	// disk from Devices alone is undone at the next sync, because Devices
+	// mirrors what is detected.
+	ExcludedDevices []string `json:"excluded_devices,omitempty"`
 }
 
 type StressTrackingConfig struct {
