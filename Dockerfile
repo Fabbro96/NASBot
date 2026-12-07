@@ -48,7 +48,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-X main.Version=${VERS
 # here on purpose" note be retired. Keep doing it by hand: a wrong tag turns
 # this working secondary path into a failed build, and CI never builds the
 # Dockerfile, so nothing would catch it.
-FROM alpine:3.24
+FROM alpine:3.25
 
 # Tooling the bot actually shells out to when monitoring the host:
 #   smartmontools  -> SMART / disk health
