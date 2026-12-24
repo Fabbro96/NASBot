@@ -11,6 +11,41 @@ section per tag, in reverse chronological order. The date is the tag's creation 
 > release <tag>` only requires a section for the tag being released, so those releases are
 > unaffected — but new tags must follow this format.
 
+## v1.10.1 - 2026-12-24
+
+### Security
+- **The bot token no longer reaches the logs.** The Telegram library printed
+  every failed poll with the full endpoint URL, token included, to stderr, so
+  it ended up in `docker logs` and in the systemd journal. Its messages now go
+  through the bot's own logger, masked. Logs written by earlier versions still
+  hold the token: if anyone else could read them, regenerate it in @BotFather.
+- `deploy_runtime_rsync.sh` refuses targets with `..` segments.
+
+### Added
+- `notifications.smart.excluded_devices`: disks listed there are never added
+  back by the hotplug sync.
+
+### Changed
+- `smartctl` no longer wakes spun-down disks; `/temp` shows them as standby.
+- `:latest` is not moved by prerelease tags.
+- gopsutil 4.26.11, Alpine 3.25.
+
+### Fixed
+- Forced reboots: the network watchdog falls back to TCP when ping fails, and
+  network and out-of-memory reboots wait 30 minutes after a boot.
+- Updater: auto-apply no longer loops on a release that did not install, and
+  the boot message says when an install did not take.
+- Alerts: long AI analyses are split instead of being rejected by Telegram;
+  disk recovery and I/O errors are never swallowed by the cooldown; inactive md
+  arrays are reported; a warning that turns critical is sent at once.
+- Healthchecks: 5xx, 429 and a shutdown no longer count as NAS downtime.
+- Docker auto-restart leaves at least 10 minutes between restarts of a container.
+- Log pruning no longer loses lines and keeps the file under its size limit.
+- `/configset` applies quiet hours, reports and weekly prune at once and keeps
+  them; two quick disk threshold edits no longer overwrite each other.
+- A corrupt `state.json` is moved aside instead of being overwritten.
+- `/top` and `/processes` read process names with spaces.
+
 ## v1.10.0 - 2026-11-29
 
 ### Changed
