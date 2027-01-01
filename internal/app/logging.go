@@ -18,7 +18,6 @@ import (
 )
 
 var (
-	persistentLogFile *os.File
 	persistentLogPath string
 	loggingMu         sync.Mutex
 )
@@ -83,7 +82,6 @@ func (w *persistentLogWriter) swapLocked(f *os.File) {
 		_ = w.file.Close()
 	}
 	w.file = f
-	persistentLogFile = f
 }
 
 func openPersistentLog(path string) *os.File {

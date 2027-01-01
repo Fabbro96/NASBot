@@ -80,6 +80,8 @@ func applyConfigPatch(patch map[string]interface{}) (ConfigPatchResult, error) {
 	touched := collectPatchPaths(allowed, "")
 	sort.Strings(touched)
 
+	seedNewSecondaryDisks(configMap, allowed)
+
 	// Merge patch
 	deepMerge(configMap, allowed)
 	fillMissingConfigFields(configMap)
@@ -99,6 +101,35 @@ func applyConfigPatch(patch map[string]interface{}) (ConfigPatchResult, error) {
 	result.Applied = true
 	result.Touched = touched
 	return result, nil
+}
+
+// seedNewSecondaryDisks gives every mount of patch that the file does not have
+// yet the settings it runs on (see SecondaryDiskMonitor). A partial entry would
+// otherwise decode as disabled with a threshold of 0. The caller holds
+// configWriteMu: decided from a snapshot, two quick edits of a new mount would
+// both look like the first one and reset each other.
+func seedNewSecondaryDisks(configMap, patch map[string]interface{}) {
+	patchNotif, _ := patch["notifications"].(map[string]interface{})
+	patchDisks, _ := patchNotif["secondary_disks"].(map[string]interface{})
+	if len(patchDisks) == 0 {
+		return
+	}
+	section := func(parent map[string]interface{}, key string) map[string]interface{} {
+		m, ok := parent[key].(map[string]interface{})
+		if !ok {
+			m = map[string]interface{}{}
+			parent[key] = m
+		}
+		return m
+	}
+	disks := section(section(configMap, "notifications"), "secondary_disks")
+	for mount := range patchDisks {
+		if _, ok := disks[mount].(map[string]interface{}); !ok {
+			disks[mount] = map[string]interface{}{
+				"enabled": true, "warning_threshold": 90.0, "critical_threshold": 95.0,
+			}
+		}
+	}
 }
 
 // filterPatchKeys drops every key of patch that is not a field of Config, plus

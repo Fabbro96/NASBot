@@ -133,6 +133,11 @@ func (m *SecondaryDiskMonitor) Check(ctx *AppContext, s *Stats) []MonitorAlert {
 
 type SMARTMonitor struct{}
 
+// smartMaxUnread is how long a disk may go without a SMART read before one that
+// is allowed to wake it. It bounds how long a failure can hide behind a disk that
+// always sleeps, or behind a USB bridge that always reports standby.
+const smartMaxUnread = 24 * time.Hour
+
 func (m *SMARTMonitor) Check(ctx *AppContext, s *Stats) []MonitorAlert {
 	var alerts []MonitorAlert
 	if !ctx.Cfg().Notifications.SMART.Enabled {
@@ -156,21 +161,32 @@ func (m *SMARTMonitor) Check(ctx *AppContext, s *Stats) []MonitorAlert {
 
 		ctx.Monitor.Mu.Lock()
 		prevCache := ctx.Monitor.SmartCache
+		prevRead := ctx.Monitor.SmartLastFullRead
 		ctx.Monitor.Mu.Unlock()
 		newCache := make(map[string]model.SmartResult)
+		newRead := make(map[string]time.Time)
 		for _, dev := range getSmartDevices(ctx) {
 			temp, health := readDiskSMART(dev)
-			// A disk in standby was not read: a failure seen at its last read
-			// must keep alerting instead of disappearing while it sleeps.
-			if health == smartHealthStandby {
-				if prev, ok := prevCache[dev]; ok && strings.Contains(strings.ToUpper(prev.Health), "FAIL") {
-					health = prev.Health
-				}
+			newRead[dev] = prevRead[dev]
+			// Never read since startup counts as overdue: a failure seen before
+			// a restart is not in the cache any more.
+			if model.SmartHealthIsUnread(health) && time.Since(prevRead[dev]) >= smartMaxUnread {
+				temp, health = readDiskSMARTWaking(dev)
+				// Recorded even when it fails, so a disk without SMART is not
+				// retried every cycle.
+				newRead[dev] = time.Now()
 			}
+			if !model.SmartHealthIsUnread(health) {
+				newRead[dev] = time.Now()
+			}
+			// A disk that was not read keeps alerting for a failure seen at its
+			// last read instead of going quiet while it sleeps.
+			health = model.KeepSmartFailure(health, prevCache[dev].Health)
 			newCache[dev] = model.SmartResult{Temp: temp, Health: health}
 		}
 		ctx.Monitor.Mu.Lock()
 		ctx.Monitor.SmartCache = newCache
+		ctx.Monitor.SmartLastFullRead = newRead
 		ctx.Monitor.SmartLastCheckTime = time.Now()
 		ctx.Monitor.Mu.Unlock()
 		cache = newCache
@@ -184,7 +200,7 @@ func (m *SMARTMonitor) Check(ctx *AppContext, s *Stats) []MonitorAlert {
 	}
 
 	for dev, res := range cache {
-		if strings.Contains(strings.ToUpper(res.Health), "FAIL") {
+		if model.SmartHealthIsFailed(res.Health) {
 			alerts = append(alerts, MonitorAlert{Level: "critical", Key: "smart-health:" + dev, Message: fmt.Sprintf(ctx.Tr("mon_disk_failing"), dev)})
 		}
 		if res.Temp > 0 && thresholdReached(float64(res.Temp), ctx.Cfg().Temperature.CriticalThreshold) {

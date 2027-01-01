@@ -7,9 +7,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"nasbot/pkg/model"
 )
 
 // TestBotLoggerMasksToken pins the tgbotapi logger hook: GetUpdatesChan logs
@@ -259,7 +262,7 @@ func TestReadDiskSMARTStandby(t *testing.T) {
 	defer restore()
 
 	temp, health := readDiskSMART("sda")
-	if health != smartHealthStandby || temp != -1 {
+	if health != model.SmartHealthStandby || temp != -1 {
 		t.Fatalf("got (%d, %q), want (-1, STANDBY)", temp, health)
 	}
 }
@@ -278,12 +281,7 @@ func TestWithoutExcludedDevices(t *testing.T) {
 // disk threshold carries only that mount, so deepMerge leaves the others as
 // they are in the file instead of restoring them from a stale snapshot.
 func TestThresholdPatchTouchesOnlyOneMount(t *testing.T) {
-	cfg := &Config{}
-	cfg.Notifications.SecondaryDisks = map[string]ResourceConfig{
-		"/mnt/a": {Enabled: true, WarningThreshold: 80, CriticalThreshold: 90},
-		"/mnt/b": {Enabled: true, WarningThreshold: 70, CriticalThreshold: 85},
-	}
-	patch := thresholdPatch(cfg, "disk:/mnt/a", "/mnt/a", "w", 75)
+	patch := thresholdPatch("disk:/mnt/a", "/mnt/a", "w", 75)
 	disks := patch["notifications"].(map[string]interface{})["secondary_disks"].(map[string]interface{})
 	if len(disks) != 1 {
 		t.Fatalf("patch must carry only the touched mount, got %v", disks)
@@ -306,11 +304,105 @@ func TestThresholdPatchTouchesOnlyOneMount(t *testing.T) {
 	if got["/mnt/a"].(map[string]interface{})["critical_threshold"] != 90.0 {
 		t.Fatal("untouched fields of the edited mount were lost")
 	}
+}
 
-	// A mount not yet in the config gets its runtime defaults.
-	patch = thresholdPatch(cfg, "disk:/mnt/new", "/mnt/new", "c", 97)
-	node = patch["notifications"].(map[string]interface{})["secondary_disks"].(map[string]interface{})["/mnt/new"].(map[string]interface{})
-	if node["warning_threshold"] != 90.0 || node["critical_threshold"] != 97.0 || node["enabled"] != true {
-		t.Fatalf("new mount defaults wrong: %v", node)
+// TestThresholdPatchNewMountKeepsBothEdits: warning then critical on a mount the
+// file does not have yet. The second edit must not reset the first one.
+func TestThresholdPatchNewMountKeepsBothEdits(t *testing.T) {
+	path := writeCompleteConfig(t, []string{"sda"})
+	pinConfigPathAndSysfs(t, path, t.TempDir())
+	// Both patches are built before either is applied, as in the race.
+	w := thresholdPatch("disk:/mnt/new", "/mnt/new", "w", 85)
+	c := thresholdPatch("disk:/mnt/new", "/mnt/new", "c", 97)
+	for i, patch := range []map[string]interface{}{w, c} {
+		if _, err := applyConfigPatch(patch); err != nil {
+			t.Fatal(err)
+		}
+		m, err := readConfigFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, _, _, err := decodeConfigMap(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := ResourceConfig{Enabled: true, WarningThreshold: 85, CriticalThreshold: []float64{95, 97}[i]}
+		if got := cfg.Notifications.SecondaryDisks["/mnt/new"]; got != want {
+			t.Fatalf("after patch %d: got %+v, want %+v", i, got, want)
+		}
+	}
+}
+
+func TestSmartSaysStandbyModes(t *testing.T) {
+	for mode, want := range map[string]bool{
+		"STANDBY": true, "STANDBY_Y": true, "SLEEP": true, "ACTIVE or IDLE": false, "IDLE_A": false,
+	} {
+		if got := smartSaysStandby([]byte("Device is in " + mode + " mode, exit(2)\n")); got != want {
+			t.Errorf("%s: got %v, want %v", mode, got, want)
+		}
+	}
+}
+
+func TestGetSmartDevicesHonoursExclusion(t *testing.T) {
+	ctx := newTestAppContext()
+	smart := &ctx.Config.Notifications.SMART
+	smart.Devices, smart.ExcludedDevices = []string{"sdb"}, []string{"sdb"}
+	if got := getSmartDevices(ctx); len(got) != 0 {
+		t.Errorf("every disk excluded: got %v", got)
+	}
+	smart.Devices = nil
+	if got := getSmartDevices(ctx); !slices.Equal(got, []string{"sda"}) {
+		t.Errorf("fallback list: got %v, want [sda]", got)
+	}
+}
+
+// sleepingDisk answers skipped to a "-n standby" read and health to a waking one.
+type sleepingDisk struct {
+	mockRunner
+	skipped, health string
+	waking          int
+}
+
+func (d *sleepingDisk) Output(_ context.Context, _ string, args ...string) ([]byte, error) {
+	if slices.Contains(args, "standby") {
+		return []byte(d.skipped), errors.New("exit status 2")
+	}
+	if slices.Contains(args, "-H") {
+		d.waking++
+	}
+	return []byte(d.health), nil
+}
+
+// TestSMARTMonitorReadsSleepingDiskWhenOverdue: a disk never read since startup
+// is woken once, its failure then outlives the cycles it sleeps through, and it
+// is read again only after smartMaxUnread.
+func TestSMARTMonitorReadsSleepingDiskWhenOverdue(t *testing.T) {
+	for name, skipped := range map[string]string{
+		"standby":            "Device is in STANDBY mode, exit(2)\n",
+		"unknown power mode": "CHECK POWER MODE returned unknown value 0x42\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			pinConfigPathAndSysfs(t, writeCompleteConfig(t, []string{"sda"}), t.TempDir())
+			disk := &sleepingDisk{skipped: skipped, health: "self-assessment test result: FAILED!\n"}
+			t.Cleanup(setCommandRunner(disk))
+			prev := app
+			app = newSMARTSyncContext([]string{"sda"})
+			t.Cleanup(func() { app = prev })
+			ctx := app
+
+			check := func(step string, wantAlerts, wantWaking int) {
+				t.Helper()
+				ctx.Monitor.SmartLastCheckTime = time.Time{}
+				alerts := (&SMARTMonitor{}).Check(ctx, &Stats{})
+				if len(alerts) != wantAlerts || disk.waking != wantWaking {
+					t.Fatalf("%s: %d alerts, %d waking reads; want %d, %d", step, len(alerts), disk.waking, wantAlerts, wantWaking)
+				}
+			}
+			check("first check", 1, 1)
+			check("still asleep", 1, 1)
+			ctx.Monitor.SmartLastFullRead["sda"] = time.Now().Add(-smartMaxUnread)
+			disk.health = "self-assessment test result: PASSED\n"
+			check("overdue, now healthy", 0, 2)
+		})
 	}
 }

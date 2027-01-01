@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"nasbot/pkg/model"
 	"net"
 	"net/http"
 	"sort"
@@ -68,20 +69,21 @@ func cpuTempStatus(ctx *AppContext, temp float64) (icon, status string) {
 
 func diskTempStatus(ctx *AppContext, temp int, health string) (icon, status string) {
 	tr := ctx.Tr
-	// readDiskSMART returns (-1, "UNKNOWN") when smartctl is missing from
-	// sudoers or the disk has no SMART support: that is "no data", not healthy.
-	if strings.EqualFold(strings.TrimSpace(health), "STANDBY") {
+	// Before the temperature: a failed disk that sleeps has no reading (-1).
+	if model.SmartHealthIsFailed(health) {
+		return "🚨", tr("temp_disk_fail")
+	}
+	if model.SmartHealthIsStandby(health) {
 		return "💤", tr("temp_disk_standby")
 	}
-	if temp < 0 || strings.EqualFold(strings.TrimSpace(health), "UNKNOWN") {
+	// readDiskSMART returns (-1, "UNKNOWN") when smartctl is missing from
+	// sudoers or the disk has no SMART support: that is "no data", not healthy.
+	if temp < 0 || model.SmartHealthIsUnread(health) {
 		return iconUnknown, tr("temp_status_unknown")
 	}
 	icon = "✅"
 	status = tr("temp_disk_healthy")
-	if strings.Contains(strings.ToUpper(health), "FAIL") {
-		icon = "🚨"
-		status = tr("temp_disk_fail")
-	} else if temp > diskWarmC {
+	if temp > diskWarmC {
 		icon = "🟡"
 		status = tr("temp_disk_warm")
 	}
