@@ -7,8 +7,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -403,6 +406,57 @@ func TestSMARTMonitorReadsSleepingDiskWhenOverdue(t *testing.T) {
 			ctx.Monitor.SmartLastFullRead["sda"] = time.Now().Add(-smartMaxUnread)
 			disk.health = "self-assessment test result: PASSED\n"
 			check("overdue, now healthy", 0, 2)
+		})
+	}
+}
+
+// TestThresholdStepConcurrentTaps: quick taps on the same button all count.
+func TestThresholdStepConcurrentTaps(t *testing.T) {
+	path := writeCompleteConfig(t, []string{"sda"})
+	pinConfigPathAndSysfs(t, path, t.TempDir())
+	prev := app
+	app = newTestAppContext()
+	t.Cleanup(func() { app = prev })
+	ctx := app
+	if _, err := applyConfigPatch(thresholdPatch("cpu", "", "w", 50)); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			handleThresholdStep(ctx, &mockBotWithSent{}, 1, 1, "inc", "w", "cpu")
+		}()
+	}
+	wg.Wait()
+	if got := ctx.Cfg().Notifications.CPU.WarningThreshold; got != 70 {
+		t.Fatalf("4 taps from 50: got %v, want 70", got)
+	}
+}
+
+func TestTrimLogToSize(t *testing.T) {
+	for name, tc := range map[string]struct{ in, want string }{
+		"under the limit": {"aaaa\nbbbb\n", "aaaa\nbbbb\n"},
+		"cuts at a line":  {"aaaa\nbbbb\ncccc\ndddd\neeee\n", "dddd\neeee\n"},
+		"no newline":      {strings.Repeat("x", 15) + strings.Repeat("y", 12), strings.Repeat("y", 12)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, err := os.Create(filepath.Join(t.TempDir(), "log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if _, err := f.WriteString(tc.in); err != nil {
+				t.Fatal(err)
+			}
+			if err := trimLogToSize(f, 12); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(f.Name())
+			if err != nil || string(got) != tc.want {
+				t.Fatalf("got %q (%v), want %q", got, err, tc.want)
+			}
 		})
 	}
 }

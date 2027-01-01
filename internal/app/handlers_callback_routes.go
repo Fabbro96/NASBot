@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -190,6 +191,9 @@ func parseThresholdAction(data, actionPrefix string) (level, res string, ok bool
 	return string(rest[0]), rest[2:], true
 }
 
+// thresholdStepMu serialises the ➖/➕ steps. Taken before configWriteMu.
+var thresholdStepMu sync.Mutex
+
 // handleThresholdStep applies one ➖/➕ step to a threshold.
 //
 // The resource is validated before anything is written and the outcome of the
@@ -202,6 +206,10 @@ func handleThresholdStep(ctx *AppContext, bot BotAPI, chatID int64, msgID int, a
 		rejectCallback(ctx, bot, chatID, "thresh_step", res, "")
 		return
 	}
+	// Read, step and write are one operation: callbacks run concurrently, and two
+	// quick taps reading the same value would count as one.
+	thresholdStepMu.Lock()
+	defer thresholdStepMu.Unlock()
 	cfg := ctx.Cfg()
 	if cfg == nil {
 		return
