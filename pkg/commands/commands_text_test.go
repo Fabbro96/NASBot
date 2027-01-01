@@ -477,3 +477,21 @@ func TestDiskTempStatusStandby(t *testing.T) {
 		t.Fatalf("standby shown as (%q, %q)", icon, status)
 	}
 }
+
+// TestTempTextKeepsKnownFailure: /temp must not hide a failure the monitor is
+// alerting for just because the disk is asleep or gave no answer.
+func TestTempTextKeepsKnownFailure(t *testing.T) {
+	health := ""
+	BindRuntime(RuntimeDeps{
+		GetSmartDevices: func(*AppContext) []string { return []string{"sda"} },
+		ReadDiskSMART:   func(string) (int, string) { return -1, health },
+	})
+	t.Cleanup(func() { BindRuntime(RuntimeDeps{}) })
+	ctx := newTestAppContext()
+	ctx.Monitor.SmartCache = map[string]model.SmartResult{"sda": {Temp: -1, Health: "FAILED!"}}
+	for _, health = range []string{model.SmartHealthStandby, model.SmartHealthUnknown} {
+		if got := getTempText(ctx); !strings.Contains(got, "🚨 sda") {
+			t.Errorf("%s hides the known failure: %q", health, got)
+		}
+	}
+}

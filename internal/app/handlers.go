@@ -138,11 +138,7 @@ func handleMessage(bot BotAPI, msg *tgbotapi.Message) {
 		}
 
 		app.Bot.ClearPendingAction()
-		cfg := app.Cfg()
-		if cfg == nil {
-			return
-		}
-		patch := thresholdPatch(cfg, canonical, mount, level, val)
+		patch := thresholdPatch(canonical, mount, level, val)
 		if !applySettingsPatch(app, bot, msg.Chat.ID, patch) {
 			return
 		}

@@ -2,7 +2,6 @@ package app
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -18,7 +17,6 @@ import (
 )
 
 var (
-	persistentLogFile *os.File
 	persistentLogPath string
 	loggingMu         sync.Mutex
 )
@@ -83,7 +81,6 @@ func (w *persistentLogWriter) swapLocked(f *os.File) {
 		_ = w.file.Close()
 	}
 	w.file = f
-	persistentLogFile = f
 }
 
 func openPersistentLog(path string) *os.File {
@@ -322,18 +319,20 @@ func trimLogToSize(f *os.File, keep int64) error {
 	if size <= 2*keep {
 		return nil
 	}
-	buf := make([]byte, keep)
-	if _, err := f.ReadAt(buf, size-keep); err != nil && !errors.Is(err, io.EOF) {
+	// The kept tail starts past keep, so copying it forward to offset 0 never
+	// overwrites bytes still to be read, and needs no keep-sized buffer.
+	tail := size - keep
+	first, err := bufio.NewReader(io.NewSectionReader(f, tail, keep)).ReadString('\n')
+	if err == nil {
+		tail += int64(len(first)) // drop the line cut in half
+	} else if err != io.EOF {
 		return err
 	}
-	if i := bytes.IndexByte(buf, '\n'); i >= 0 {
-		buf = buf[i+1:]
-	}
-	if err := f.Truncate(0); err != nil {
+	n, err := io.Copy(io.NewOffsetWriter(f, 0), io.NewSectionReader(f, tail, size-tail))
+	if err != nil {
 		return err
 	}
-	_, err = f.WriteAt(buf, 0)
-	return err
+	return f.Truncate(n)
 }
 
 func extractLogTimestamp(line string) (time.Time, bool) {

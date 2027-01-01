@@ -218,6 +218,11 @@ func getTempText(ctx *AppContext) string {
 	b.WriteString(tr("temp_disks"))
 	for _, dev := range getSmartDevices(ctx) {
 		temp, health := readDiskSMART(dev)
+		// Same rule as SMARTMonitor: a sleeping disk keeps its known failure.
+		ctx.Monitor.Mu.Lock()
+		last := ctx.Monitor.SmartCache[dev].Health
+		ctx.Monitor.Mu.Unlock()
+		health = model.KeepSmartFailure(health, last)
 		icon, status := diskTempStatus(ctx, temp, health)
 		if temp < 0 {
 			b.WriteString(fmt.Sprintf("%s %s: — · %s\n", icon, dev, status))

@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -147,31 +149,41 @@ func smartctlArgv(args ...string) []string {
 // monitor cadence because SMARTMonitor runs in series with the CPU/RAM checks.
 const smartctlTimeout = 8 * time.Second
 
-// smartHealthStandby is the health readDiskSMART reports for a disk that is
-// spun down: no data was read, and the disk was deliberately not woken.
-const smartHealthStandby = "STANDBY"
+// smartStandbyRe matches the line smartctl prints when "-n standby" skips a
+// device. The mode is not always plain STANDBY: drives with EPC power conditions
+// report STANDBY_Y.
+var smartStandbyRe = regexp.MustCompile(`is in\s+(STANDBY|SLEEP)[^\n]* mode`)
 
-// smartSaysStandby reports whether smartctl skipped the device because of
-// "-n standby" ("Device is in STANDBY mode" / "SLEEP mode").
 func smartSaysStandby(out []byte) bool {
-	s := string(out)
-	return strings.Contains(s, "is in STANDBY mode") || strings.Contains(s, "is in SLEEP mode")
+	return smartStandbyRe.Match(out)
 }
 
-// readDiskSMART reads disk SMART data
+// readDiskSMART reads disk SMART data without waking a spun-down disk, which is
+// reported as pmodel.SmartHealthStandby.
 func readDiskSMART(device string) (temp int, health string) {
+	return readDiskSMARTWith(device, "-n", "standby")
+}
+
+// readDiskSMARTWaking reads disk SMART data even if that spins the disk up.
+func readDiskSMARTWaking(device string) (temp int, health string) {
+	return readDiskSMARTWith(device)
+}
+
+func readDiskSMARTWith(device string, powerArgs ...string) (temp int, health string) {
 	temp = -1
-	health = "UNKNOWN"
+	health = pmodel.SmartHealthUnknown
+	smartctl := func(flag string) []string {
+		return smartctlArgv(append(slices.Clone(powerArgs), flag, "/dev/"+device)...)
+	}
 
 	// Use separate contexts for sequential commands to avoid timeout overlaps
 	ctxA, cancelA := context.WithTimeout(context.Background(), smartctlTimeout)
-	// "-n standby": a spun-down disk is not woken up just to read it. smartctl
-	// then exits 2 and says so; the disk is reported as STANDBY.
-	argvA := smartctlArgv("-n", "standby", "-A", "/dev/"+device)
+	// With "-n standby" smartctl skips a spun-down disk, exits 2 and says so.
+	argvA := smartctl("-A")
 	outA, attrErr := runCommandStdout(ctxA, argvA[0], argvA[1:]...)
 	cancelA()
 	if smartSaysStandby(outA) {
-		return -1, smartHealthStandby
+		return -1, pmodel.SmartHealthStandby
 	}
 
 	for _, line := range strings.Split(string(outA), "\n") {
@@ -207,7 +219,7 @@ func readDiskSMART(device string) (temp int, health string) {
 	}
 
 	ctxH, cancelH := context.WithTimeout(context.Background(), smartctlTimeout)
-	argvH := smartctlArgv("-n", "standby", "-H", "/dev/"+device)
+	argvH := smartctl("-H")
 	outH, healthErr := runCommandStdout(ctxH, argvH[0], argvH[1:]...)
 	cancelH()
 
@@ -223,7 +235,7 @@ func readDiskSMART(device string) (temp int, health string) {
 
 	if smartSaysStandby(outH) {
 		// Spun down between the two reads.
-		return temp, smartHealthStandby
+		return temp, pmodel.SmartHealthStandby
 	}
 	if failed {
 		health = "FAILED!"
@@ -279,12 +291,23 @@ func containerUptime(ctx *AppContext, status string) string {
 	return format.FormatPeriodL(n*unit, ctx.Tr)
 }
 
-// getSmartDevices returns configured devices or defaults to sda/sdb
+// getSmartDevices returns configured devices or defaults to sda/sdb, minus the
+// excluded ones. The exclusion is applied here too, not only to the detection:
+// when every detected disk is excluded the sync leaves the list as it is.
 func getSmartDevices(ctx *AppContext) []string {
-	if ctx != nil && ctx.Cfg() != nil && len(ctx.Cfg().Notifications.SMART.Devices) > 0 {
-		return ctx.Cfg().Notifications.SMART.Devices
+	devices := []string{"sda", "sdb"}
+	if ctx == nil {
+		return devices
 	}
-	return []string{"sda", "sdb"}
+	cfg := ctx.Cfg()
+	if cfg == nil {
+		return devices
+	}
+	smart := cfg.Notifications.SMART
+	if len(smart.Devices) > 0 {
+		devices = smart.Devices
+	}
+	return withoutExcludedDevices(devices, smart.ExcludedDevices)
 }
 
 // isNotModified reports Telegram's answer to an edit that changes nothing, such

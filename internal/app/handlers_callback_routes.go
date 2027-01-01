@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -190,6 +191,9 @@ func parseThresholdAction(data, actionPrefix string) (level, res string, ok bool
 	return string(rest[0]), rest[2:], true
 }
 
+// thresholdStepMu serialises the ➖/➕ steps. Taken before configWriteMu.
+var thresholdStepMu sync.Mutex
+
 // handleThresholdStep applies one ➖/➕ step to a threshold.
 //
 // The resource is validated before anything is written and the outcome of the
@@ -202,6 +206,10 @@ func handleThresholdStep(ctx *AppContext, bot BotAPI, chatID int64, msgID int, a
 		rejectCallback(ctx, bot, chatID, "thresh_step", res, "")
 		return
 	}
+	// Read, step and write are one operation: callbacks run concurrently, and two
+	// quick taps reading the same value would count as one.
+	thresholdStepMu.Lock()
+	defer thresholdStepMu.Unlock()
 	cfg := ctx.Cfg()
 	if cfg == nil {
 		return
@@ -226,7 +234,7 @@ func handleThresholdStep(ctx *AppContext, bot BotAPI, chatID int64, msgID int, a
 		newVal = max
 	}
 
-	patch := thresholdPatch(cfg, canonical, mount, level, newVal)
+	patch := thresholdPatch(canonical, mount, level, newVal)
 	// The outcome is deliberately not short circuited: the screen is redrawn
 	// either way, and after a failed write it is redrawn from the unchanged
 	// configuration, which is exactly what the user needs to see. The reason has
@@ -288,9 +296,9 @@ func thresholdValue(cfg *Config, res, mount, level string) (float64, bool) {
 
 // thresholdPatch builds the patch for one threshold of one resource.
 //
-// The published configuration is only read, never written: the patch is derived
-// from copies and handed to applyConfigPatch, which reloads the file.
-func thresholdPatch(cfg *Config, res, mount, level string, value float64) map[string]interface{} {
+// It holds only the touched field and is handed to applyConfigPatch, which merges
+// it into the file under the lock.
+func thresholdPatch(res, mount, level string, value float64) map[string]interface{} {
 	apply := func(node map[string]interface{}) {
 		if level == "w" {
 			node["warning_threshold"] = value
@@ -306,18 +314,11 @@ func thresholdPatch(cfg *Config, res, mount, level string, value float64) map[st
 		return map[string]interface{}{"temperature": node}
 
 	case strings.HasPrefix(res, "disk:"):
-		// Only the touched mount goes into the patch: deepMerge merges maps
-		// key by key, so the other mounts stay as they are in the file. The
-		// whole secondary_disks map used to be rebuilt from cfg, a snapshot
-		// read before configWriteMu was taken, so two quick edits on different
-		// mounts could overwrite each other. A mount not yet in the config gets
-		// the defaults it runs on (see SecondaryDiskMonitor) for its other fields.
+		// Only the touched field of the touched mount goes into the patch:
+		// deepMerge leaves everything else as it is in the file. cfg would be a
+		// snapshot read before configWriteMu is taken, so whether the mount is
+		// new is decided by applyConfigPatch (seedNewSecondaryDisks).
 		node := map[string]interface{}{}
-		if _, known := cfg.Notifications.SecondaryDisks[mount]; !known {
-			node["enabled"] = true
-			node["warning_threshold"] = 90.0
-			node["critical_threshold"] = 95.0
-		}
 		apply(node)
 		return map[string]interface{}{
 			"notifications": map[string]interface{}{"secondary_disks": map[string]interface{}{mount: node}},

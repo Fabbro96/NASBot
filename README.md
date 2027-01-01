@@ -129,7 +129,9 @@ Create a bot with [@BotFather](https://t.me/BotFather), get your numeric user ID
 
 Every other field has a default. Language, reports, quiet hours, thresholds, prune schedule and backup recipient can be changed from `/settings`; any other non-locked field with `/configset`.
 
-`notifications.smart.devices` follows the disks that are detected and is rewritten when one is plugged in or removed. To keep a disk out of SMART monitoring, list it in `notifications.smart.excluded_devices` (for example `["sdc"]`): removing it from `devices` alone is undone at the next sync. A spun-down disk is not woken to be read; `/temp` shows it as in standby.
+`notifications.smart.devices` follows the disks that are detected and is rewritten when one is plugged in or removed. To keep a disk out of SMART monitoring, list it in `notifications.smart.excluded_devices` (for example `["sdc"]`): removing it from `devices` alone is undone at the next sync. A spun-down disk is not woken at every check and `/temp` shows it as in standby; it is woken for a SMART read only if it has had none for 24 hours or since the bot started.
+
+On a native install that does not run as root, SMART is read through `sudo -n smartctl`. If your sudoers rule lists the exact arguments, it must allow both `-n standby -A /dev/…` and `-n standby -H /dev/…`, and the same two without `-n standby`.
 
 | Variable | Purpose |
 |:--|:--|

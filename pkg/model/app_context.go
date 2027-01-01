@@ -100,22 +100,25 @@ type MonitorState struct {
 	LastCriticalContainerAlert map[string]time.Time
 	SmartLastCheckTime         time.Time
 	SmartCache                 map[string]SmartResult
-	NetFailCount               int
-	NetLastCheckTime           time.Time
-	NetConsecutiveDegraded     int
-	NetDownSince               time.Time
-	NetDownAlertTime           time.Time
-	NetDNSAlertTime            time.Time
-	NetForceRebootTriggered    bool
-	KwLastSignatures           map[string]string
-	KwInitialized              bool
-	KwLastCheckTime            time.Time
-	KwConsecutiveCheckErrors   int
-	KwLastCheckError           string
-	RecentOOMs                 []time.Time
-	DiskMountsSnapshot         map[string]DiskMountInfo
-	DiskMountsInitialized      bool
-	DiskMountAlertCooldown     map[string]time.Time
+	// SmartLastFullRead is, per device, the last time its SMART data was read or
+	// a read allowed to wake it was attempted. Only SMARTMonitor uses it.
+	SmartLastFullRead        map[string]time.Time
+	NetFailCount             int
+	NetLastCheckTime         time.Time
+	NetConsecutiveDegraded   int
+	NetDownSince             time.Time
+	NetDownAlertTime         time.Time
+	NetDNSAlertTime          time.Time
+	NetForceRebootTriggered  bool
+	KwLastSignatures         map[string]string
+	KwInitialized            bool
+	KwLastCheckTime          time.Time
+	KwConsecutiveCheckErrors int
+	KwLastCheckError         string
+	RecentOOMs               []time.Time
+	DiskMountsSnapshot       map[string]DiskMountInfo
+	DiskMountsInitialized    bool
+	DiskMountAlertCooldown   map[string]time.Time
 }
 
 // UserSettings holds persistent user preferences (loaded from JSON).

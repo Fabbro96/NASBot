@@ -116,7 +116,7 @@ func smartDevicesEqual(a, b []string) bool {
 	return slices.Equal(sortedNormalizedNameList(a), sortedNormalizedNameList(b))
 }
 
-// withoutExcludedDevices toglie dalla detection i dischi che l'operatore ha
+// withoutExcludedDevices toglie da una lista di dischi quelli che l'operatore ha
 // escluso in notifications.smart.excluded_devices.
 func withoutExcludedDevices(detected, excluded []string) []string {
 	if len(excluded) == 0 {
@@ -128,7 +128,7 @@ func withoutExcludedDevices(detected, excluded []string) []string {
 	}
 	out := make([]string, 0, len(detected))
 	for _, d := range detected {
-		if !skip[d] {
+		if !skip[strings.TrimPrefix(strings.TrimSpace(d), "/dev/")] {
 			out = append(out, d)
 		}
 	}
