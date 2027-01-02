@@ -11,6 +11,30 @@ section per tag, in reverse chronological order. The date is the tag's creation 
 > release <tag>` only requires a section for the tag being released, so those releases are
 > unaffected — but new tags must follow this format.
 
+## v1.10.2 - 2027-01-02
+
+### Fixed
+- **A failing disk in standby could go unreported.** v1.10.1 stopped waking
+  spun-down disks, so after a restart of the bot a failing disk that slept raised
+  no alert, and one behind a USB bridge that misreports its power mode might
+  never be read. A known failure now keeps alerting until a real read clears it.
+- `/temp` shows a known failure of a sleeping disk instead of standby, and
+  recognises the `STANDBY_Y` mode of some drives.
+- `notifications.smart.excluded_devices` had no effect when it listed every
+  detected disk.
+- Quick edits of the warning and critical thresholds of a new disk no longer
+  reset each other, and quick taps on the same button all count.
+- Trimming an oversized log no longer loads 25 MiB into memory.
+
+### Changed
+- A disk with no SMART read since the bot started, or for 24 hours, is read even
+  if that wakes it: a restart can spin up sleeping disks once.
+- A partial `/configset` entry for a new disk gets the defaults (enabled, 90/95)
+  for its other fields instead of leaving it disabled.
+- **Native installs that do not run as root:** a sudoers rule that lists the
+  exact `smartctl` arguments must also allow the ones with `-n standby`, in use
+  since v1.10.1. See the README.
+
 ## v1.10.1 - 2026-12-24
 
 ### Security
